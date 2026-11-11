@@ -128,11 +128,13 @@ PanelWindow {
         ListElement {
             sender: "assistant"
             text: "Hello! I am Aetheris, your OS-level AI agent. How can I assist you in this workspace?"
+            itemType: "chat"
             toolCallId: ""
             toolName: ""
             toolArgs: ""
             requiresApproval: false
             status: "completed"
+            subagentRole: ""
             diff: ""
         }
     }
@@ -168,11 +170,13 @@ PanelWindow {
                             chatModel.append({
                                 sender: "assistant",
                                 text: payload.token,
+                                itemType: "chat",
                                 toolCallId: "",
                                 toolName: "",
                                 toolArgs: "",
                                 requiresApproval: false,
                                 status: "completed",
+                                subagentRole: "",
                                 diff: ""
                             });
                         }
@@ -181,11 +185,13 @@ PanelWindow {
                     chatModel.append({
                         sender: "tool",
                         text: "",
+                        itemType: "tool",
                         toolCallId: data.payload.tool_call_id || "",
                         toolName: data.payload.tool_name || "",
                         toolArgs: JSON.stringify(data.payload.args || {}),
                         requiresApproval: data.payload.requires_approval === true,
                         status: data.payload.requires_approval ? "pending" : "approved",
+                        subagentRole: "",
                         diff: data.payload.diff || ""
                     });
                 } else if (data.type === "tool_call_result") {
@@ -215,23 +221,27 @@ PanelWindow {
                         chatModel.append({
                             sender: history[i].sender,
                             text: history[i].text,
-                            toolCallId: "",
-                            toolName: "",
-                            toolArgs: "",
+                            itemType: history[i].item_type || "chat",
+                            toolCallId: history[i].tool_call_id || "",
+                            toolName: history[i].tool_name || "",
+                            toolArgs: history[i].tool_args || "",
                             requiresApproval: false,
-                            status: "completed",
-                            diff: ""
+                            status: history[i].status || "completed",
+                            subagentRole: history[i].subagent_role || "",
+                            diff: history[i].diff || ""
                         });
                     }
                     if (chatModel.count === 0) {
                         chatModel.append({
                             sender: "assistant",
                             text: "Switched to session: " + (data.payload.title || data.payload.session_id),
+                            itemType: "chat",
                             toolCallId: "",
                             toolName: "",
                             toolArgs: "",
                             requiresApproval: false,
                             status: "completed",
+                            subagentRole: "",
                             diff: ""
                         });
                     }
@@ -263,21 +273,25 @@ PanelWindow {
         chatModel.append({
             sender: "user",
             text: text,
+            itemType: "chat",
             toolCallId: "",
             toolName: "",
             toolArgs: "",
             requiresApproval: false,
             status: "completed",
+            subagentRole: "",
             diff: ""
         });
         chatModel.append({
             sender: "assistant",
             text: "",
+            itemType: "chat",
             toolCallId: "",
             toolName: "",
             toolArgs: "",
             requiresApproval: false,
             status: "completed",
+            subagentRole: "",
             diff: ""
         });
 
@@ -583,11 +597,13 @@ PanelWindow {
                         chatModel.append({
                             sender: "assistant",
                             text: "Started new conversation. How can I assist you?",
+                            itemType: "chat",
                             toolCallId: "",
                             toolName: "",
                             toolArgs: "",
                             requiresApproval: false,
                             status: "completed",
+                            subagentRole: "",
                             diff: ""
                         });
                     }

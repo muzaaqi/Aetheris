@@ -163,24 +163,30 @@ Item {
 
                     required property string sender
                     required property string text
+                    property string itemType: typeof model !== "undefined" && typeof model.itemType !== "undefined" ? model.itemType : ""
                     property string toolCallId: typeof model !== "undefined" && typeof model.toolCallId !== "undefined" ? model.toolCallId : ""
                     property string toolName: typeof model !== "undefined" && typeof model.toolName !== "undefined" ? model.toolName : ""
                     property string toolArgs: typeof model !== "undefined" && typeof model.toolArgs !== "undefined" ? model.toolArgs : ""
                     property bool requiresApproval: typeof model !== "undefined" && typeof model.requiresApproval !== "undefined" ? model.requiresApproval : true
                     property string status: typeof model !== "undefined" && typeof model.status !== "undefined" ? model.status : "pending"
+                    property string subagentRole: typeof model !== "undefined" && typeof model.subagentRole !== "undefined" ? model.subagentRole : ""
                     property string diff: typeof model !== "undefined" && typeof model.diff !== "undefined" ? model.diff : ""
 
-                    readonly property bool isTool: sender === "tool"
+                    readonly property bool isSubagent: sender === "subagent" || itemType === "subagent"
+                    readonly property bool isTool: sender === "tool" || itemType === "tool"
+                    readonly property bool isTask: sender === "task" || itemType === "task"
                     readonly property bool isUser: sender === "user"
 
                     width: messageListView.width
-                    implicitHeight: isTool ? toolCard.implicitHeight + Tokens.spacing.extraSmall
-                                           : (bubbleRect.visible ? bubbleRect.implicitHeight + Tokens.spacing.extraSmall : 0)
+                    implicitHeight: isSubagent ? subagentCard.implicitHeight + Tokens.spacing.extraSmall
+                                  : isTool ? toolCard.implicitHeight + Tokens.spacing.extraSmall
+                                  : isTask ? taskPill.implicitHeight + Tokens.spacing.extraSmall
+                                  : (bubbleRect.visible ? bubbleRect.implicitHeight + Tokens.spacing.extraSmall : 0)
 
                     StyledRect {
                         id: bubbleRect
 
-                        visible: !delegateRoot.isTool && (delegateRoot.text.length > 0 || delegateRoot.isUser)
+                        visible: !delegateRoot.isSubagent && !delegateRoot.isTool && !delegateRoot.isTask && (delegateRoot.text.length > 0 || delegateRoot.isUser)
                         width: Math.min(messageText.implicitWidth + Tokens.padding.medium * 2, delegateRoot.width * 0.85)
                         implicitHeight: messageText.implicitHeight + Tokens.padding.medium * 2
                         radius: Tokens.rounding.large
@@ -221,6 +227,51 @@ Item {
 
                         onApprovalDecided: function(id, approved) {
                             root.toolApprovalRequested(id, approved);
+                        }
+                    }
+
+                    SubagentCard {
+                        id: subagentCard
+
+                        visible: delegateRoot.isSubagent
+                        width: delegateRoot.width
+                        role: delegateRoot.subagentRole
+                        status: delegateRoot.status
+                        summary: delegateRoot.text
+                    }
+
+                    StyledRect {
+                        id: taskPill
+
+                        visible: delegateRoot.isTask
+                        implicitHeight: 28
+                        implicitWidth: taskRow.implicitWidth + Tokens.padding.medium * 2
+                        radius: Tokens.rounding.full
+                        color: Colours.palette.m3surfaceContainerHigh
+                        border.color: Colours.palette.m3outlineVariant
+                        border.width: 1
+
+                        anchors {
+                            left: parent.left
+                        }
+
+                        RowLayout {
+                            id: taskRow
+
+                            anchors.centerIn: parent
+                            spacing: Tokens.spacing.extraSmall
+
+                            MaterialIcon {
+                                text: "task_alt"
+                                color: Colours.palette.m3primary
+                                fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
+                            }
+
+                            StyledText {
+                                text: delegateRoot.text.length > 0 ? delegateRoot.text : "Task completed"
+                                font: Tokens.font.label.small
+                                color: Colours.palette.m3onSurface
+                            }
                         }
                     }
                 }
