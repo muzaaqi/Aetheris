@@ -374,6 +374,10 @@ pub async fn load_transcript_history(
     let reader = tokio::io::BufReader::new(file);
     let mut lines = reader.lines();
     let mut messages = Vec::new();
+    let mut turn_files = std::collections::HashSet::new();
+    let mut turn_add = 0;
+    let mut turn_del = 0;
+    let mut turn_timestamp: Option<String> = None;
 
     while let Ok(Some(line)) = lines.next_line().await {
         let trimmed = line.trim();
@@ -386,6 +390,11 @@ pub async fn load_transcript_history(
             let entry_type = val.get("type").and_then(|t| t.as_str()).unwrap_or("");
 
             if source == "USER_EXPLICIT" || entry_type == "USER_INPUT" {
+                turn_files.clear();
+                turn_add = 0;
+                turn_del = 0;
+                turn_timestamp = None;
+
                 if let Some(content) = val.get("content").and_then(|c| c.as_str()) {
                     let clean_text = content
                         .strip_prefix("<USER_REQUEST>")
@@ -402,6 +411,10 @@ pub async fn load_transcript_history(
                     }
                 }
             } else if entry_type == "PLANNER_RESPONSE" || entry_type == "MODEL_RESPONSE" {
+                if let Some(created_at) = val.get("created_at").and_then(|c| c.as_str()) {
+                    turn_timestamp = Some(created_at.to_string());
+                }
+
                 // 1. Check for thinking block and emit as collapsible thinking item
                 if let Some(thinking) = val.get("thinking").and_then(|t| t.as_str()) {
                     let clean_thinking = thinking.trim();
@@ -421,6 +434,15 @@ pub async fn load_transcript_history(
                     let mut steps = Vec::new();
                     for tool_call in tool_calls {
                         if let Some(step) = parse_tool_call_to_activity_step(tool_call) {
+                            if step.action == "edited" || step.action == "created" {
+                                turn_files.insert(step.target.clone());
+                                if let Some(add) = step.diff_add {
+                                    turn_add += add;
+                                }
+                                if let Some(del) = step.diff_del {
+                                    turn_del += del;
+                                }
+                            }
                             steps.push(step);
                         }
                     }
@@ -436,11 +458,24 @@ pub async fn load_transcript_history(
                     .unwrap_or("")
                     .trim();
                 if !content.is_empty() {
+                    let (fc, add, del) = if !turn_files.is_empty() {
+                        (
+                            Some(turn_files.len() as i32),
+                            Some(turn_add),
+                            Some(turn_del),
+                        )
+                    } else {
+                        (None, None, None)
+                    };
                     messages.push(ChatHistoryItem {
                         sender: "assistant".to_string(),
                         text: content.to_string(),
                         item_type: Some("chat".to_string()),
                         status: Some("completed".to_string()),
+                        files_changed_count: fc,
+                        diff_add_total: add,
+                        diff_del_total: del,
+                        timestamp_str: turn_timestamp.clone(),
                         ..Default::default()
                     });
                 }
@@ -517,6 +552,10 @@ pub async fn load_transcript_history(
                         && !clean.starts_with("<local-command")
                         && !clean.starts_with("<command-name")
                     {
+                        turn_files.clear();
+                        turn_add = 0;
+                        turn_del = 0;
+                        turn_timestamp = None;
                         messages.push(ChatHistoryItem {
                             sender: "user".to_string(),
                             text: clean.to_string(),
@@ -528,6 +567,9 @@ pub async fn load_transcript_history(
             } else if entry_type == "assistant"
                 && let Some(msg) = val.get("message")
             {
+                if let Some(created_at) = val.get("timestamp").and_then(|c| c.as_str()) {
+                    turn_timestamp = Some(created_at.to_string());
+                }
                 let mut text = String::new();
                 let mut claude_steps = Vec::new();
 
@@ -566,6 +608,7 @@ pub async fn load_transcript_history(
                                         .unwrap_or("file");
                                     let fname =
                                         path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(path);
+                                    turn_files.insert(fname.to_string());
                                     claude_steps.push(ActivityStep {
                                         action: "created".to_string(),
                                         verb: "Created".to_string(),
@@ -584,6 +627,7 @@ pub async fn load_transcript_history(
                                         .unwrap_or("file");
                                     let fname =
                                         path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(path);
+                                    turn_files.insert(fname.to_string());
                                     claude_steps.push(ActivityStep {
                                         action: "edited".to_string(),
                                         verb: "Edited".to_string(),
@@ -628,11 +672,24 @@ pub async fn load_transcript_history(
 
                 let clean = text.trim();
                 if !clean.is_empty() {
+                    let (fc, add, del) = if !turn_files.is_empty() {
+                        (
+                            Some(turn_files.len() as i32),
+                            Some(turn_add),
+                            Some(turn_del),
+                        )
+                    } else {
+                        (None, None, None)
+                    };
                     messages.push(ChatHistoryItem {
                         sender: "assistant".to_string(),
                         text: clean.to_string(),
                         item_type: Some("chat".to_string()),
                         status: Some("completed".to_string()),
+                        files_changed_count: fc,
+                        diff_add_total: add,
+                        diff_del_total: del,
+                        timestamp_str: turn_timestamp.clone(),
                         ..Default::default()
                     });
                 }

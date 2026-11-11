@@ -39,8 +39,8 @@ impl FromStr for ExecutionMode {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_lowercase().as_str() {
-            "safe" => Ok(Self::Safe),
-            "yolo" | "auto" => Ok(Self::Yolo),
+            "safe" | "request_review" | "request-review" => Ok(Self::Safe),
+            "yolo" | "turbo" | "auto" | "default" => Ok(Self::Yolo),
             "plan" | "plan-only" | "plan_only" => Ok(Self::PlanOnly),
             other => Err(format!("unknown execution mode: '{other}'")),
         }
@@ -404,6 +404,22 @@ pub struct ChatHistoryItem {
     /// Nested activity steps for grouped tool/activity sequences.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity_steps: Option<Vec<ActivityStep>>,
+
+    /// Total distinct files modified in this assistant turn, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_changed_count: Option<i32>,
+
+    /// Aggregate line additions across all modified files in this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_add_total: Option<i32>,
+
+    /// Aggregate line deletions across all modified files in this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_del_total: Option<i32>,
+
+    /// Relative or formatted timestamp string (e.g. `"1m ago"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp_str: Option<String>,
 }
 
 /// Payload for `session_switched` responses.

@@ -38,9 +38,9 @@ async fn main() -> Result<()> {
     let shutdown = CancellationToken::new();
     let (addr_tx, addr_rx) = oneshot::channel();
     let active_workspace = std::sync::Arc::new(tokio::sync::RwLock::new(None));
-    let execution_mode = std::sync::Arc::new(tokio::sync::RwLock::new(
-        crate::protocol::ExecutionMode::Safe,
-    ));
+    let initial_mode = crate::config::detect_antigravity_execution_mode();
+    tracing::info!("Detected initial execution mode from Antigravity config: {initial_mode:?}");
+    let execution_mode = std::sync::Arc::new(tokio::sync::RwLock::new(initial_mode));
     let approval_registry = std::sync::Arc::new(crate::interception::ApprovalRegistry::new());
     let (transcript_switch_tx, mut transcript_switch_rx) =
         tokio::sync::mpsc::channel::<std::path::PathBuf>(16);

@@ -23,7 +23,7 @@ StyledRect {
     }
 
     visible: root.isOpen
-    implicitWidth: 200
+    implicitWidth: 220
     implicitHeight: modeCol.implicitHeight + Tokens.padding.small * 2
     radius: Tokens.rounding.large
     color: Colours.palette.m3surfaceContainerHigh
@@ -55,16 +55,19 @@ StyledRect {
             id: modeRepeater
 
             model: [
-                { id: "safe", label: "Safe Mode", icon: "shield" },
-                { id: "yolo", label: "YOLO Mode", icon: "bolt" },
-                { id: "plan", label: "Plan-Only Mode", icon: "edit_note" }
+                { id: "turbo", label: "Turbo", icon: "bolt" },
+                { id: "auto", label: "Auto", icon: "auto_awesome" },
+                { id: "default", label: "Default", icon: "shield" },
+                { id: "request_review", label: "Request Review", icon: "rate_review" }
             ]
 
             delegate: StyledRect {
                 id: modeRect
 
                 required property var modelData
-                readonly property bool isSelected: root.currentMode === modelData.id
+                readonly property bool isSelected: root.currentMode === modelData.id ||
+                    (root.currentMode === "yolo" && modelData.id === "turbo") ||
+                    (root.currentMode === "safe" && modelData.id === "request_review")
 
                 implicitHeight: 36
                 radius: Tokens.rounding.medium

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import Quickshell
 import Caelestia.Config
 import qs.components
 import qs.components.controls
@@ -15,7 +16,7 @@ Item {
     property bool mentionQueryActive: false
     property int mentionStartIndex: -1
     property string currentPlatform: "antigravity"
-    property string currentMode: "safe"
+    property string currentMode: "turbo"
     readonly property bool hasActivePopup: contextPopup.isOpen || modelPopup.isOpen || modePopup.isOpen || mentionPopup.visible
 
     signal sendRequested(string text, var attachments)
@@ -177,6 +178,10 @@ Item {
                     property string subagentRole: typeof model !== "undefined" && typeof model.subagentRole !== "undefined" ? model.subagentRole : ""
                     property string diff: typeof model !== "undefined" && typeof model.diff !== "undefined" ? model.diff : ""
                     property var activitySteps: typeof model !== "undefined" && typeof model.activitySteps !== "undefined" ? model.activitySteps : []
+                    property int filesChangedCount: typeof model !== "undefined" && typeof model.filesChangedCount !== "undefined" ? model.filesChangedCount : 0
+                    property int diffAddTotal: typeof model !== "undefined" && typeof model.diffAddTotal !== "undefined" ? model.diffAddTotal : 0
+                    property int diffDelTotal: typeof model !== "undefined" && typeof model.diffDelTotal !== "undefined" ? model.diffDelTotal : 0
+                    property string timestampStr: typeof model !== "undefined" && typeof model.timestampStr !== "undefined" ? model.timestampStr : ""
 
                     readonly property bool isActivity: sender === "activity" || itemType === "activity"
                     readonly property bool isThinking: sender === "thinking" || itemType === "thinking"
@@ -191,34 +196,139 @@ Item {
                                   : isSubagent ? subagentCard.implicitHeight + Tokens.spacing.extraSmall
                                   : isTool ? toolCard.implicitHeight + Tokens.spacing.extraSmall
                                   : isTask ? taskPill.implicitHeight + Tokens.spacing.extraSmall
-                                  : (bubbleRect.visible ? bubbleRect.implicitHeight + Tokens.spacing.extraSmall : 0)
+                                  : isUser ? (bubbleRect.visible ? bubbleRect.implicitHeight + Tokens.spacing.extraSmall : 0)
+                                  : (assistantCol.visible ? assistantCol.implicitHeight + Tokens.spacing.medium : 0)
 
+                    // User Message Bubble
                     StyledRect {
                         id: bubbleRect
 
-                        visible: !delegateRoot.isActivity && !delegateRoot.isThinking && !delegateRoot.isSubagent && !delegateRoot.isTool && !delegateRoot.isTask && (delegateRoot.text.length > 0 || delegateRoot.isUser)
+                        visible: delegateRoot.isUser && delegateRoot.text.length > 0
                         width: Math.min(messageText.implicitWidth + Tokens.padding.medium * 2, delegateRoot.width * 0.85)
                         implicitHeight: messageText.implicitHeight + Tokens.padding.medium * 2
                         radius: Tokens.rounding.large
-                        color: delegateRoot.isUser ? Colours.palette.m3primaryContainer : Colours.palette.m3surfaceContainerHigh
+                        color: Colours.palette.m3primaryContainer
 
                         anchors {
-                            left: delegateRoot.isUser ? undefined : parent.left
-                            right: delegateRoot.isUser ? parent.right : undefined
+                            right: parent.right
                         }
 
                         StyledText {
                             id: messageText
 
                             text: delegateRoot.text
-                            textFormat: delegateRoot.isUser ? Text.PlainText : Text.MarkdownText
-                            color: delegateRoot.isUser ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3onSurface
+                            textFormat: Text.PlainText
+                            color: Colours.palette.m3onPrimaryContainer
                             wrapMode: Text.Wrap
                             font: Tokens.font.body.medium
 
                             anchors {
                                 fill: parent
                                 margins: Tokens.padding.medium
+                            }
+                        }
+                    }
+
+                    // Assistant Message Section (Markdown content + ChangedFilesCard + Metadata toolbar)
+                    ColumnLayout {
+                        id: assistantCol
+
+                        visible: !delegateRoot.isActivity && !delegateRoot.isThinking && !delegateRoot.isSubagent && !delegateRoot.isTool && !delegateRoot.isTask && !delegateRoot.isUser && delegateRoot.text.length > 0
+                        width: delegateRoot.width
+                        spacing: Tokens.spacing.small
+
+                        StyledText {
+                            text: delegateRoot.text
+                            textFormat: Text.MarkdownText
+                            color: Colours.palette.m3onSurface
+                            wrapMode: Text.Wrap
+                            font: Tokens.font.body.medium
+                            Layout.fillWidth: true
+                        }
+
+                        ChangedFilesCard {
+                            id: changedFilesCard
+
+                            visible: delegateRoot.filesChangedCount > 0
+                            fileCount: delegateRoot.filesChangedCount
+                            diffAdd: delegateRoot.diffAddTotal
+                            diffDel: delegateRoot.diffDelTotal
+                            Layout.fillWidth: true
+                            onReviewClicked: {
+                                diffViewerItem.visible = !diffViewerItem.visible;
+                            }
+                        }
+
+                        DiffViewer {
+                            id: diffViewerItem
+
+                            visible: false
+                            diffText: delegateRoot.diff
+                            fileLabel: delegateRoot.filesChangedCount + (delegateRoot.filesChangedCount === 1 ? " file changed" : " files changed")
+                            Layout.fillWidth: true
+                        }
+
+                        RowLayout {
+                            spacing: Tokens.spacing.small
+                            Layout.fillWidth: true
+                            Layout.topMargin: Tokens.spacing.extraSmall
+
+                            StyledText {
+                                text: delegateRoot.timestampStr ? delegateRoot.timestampStr : "just now"
+                                font: Tokens.font.label.small
+                                color: Colours.palette.m3onSurfaceVariant
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                            }
+
+                            StyledRect {
+                                id: copyBtnRect
+
+                                implicitWidth: 28
+                                implicitHeight: 28
+                                radius: 14
+                                color: copyMouse.containsMouse ? Colours.palette.m3surfaceContainerHigh : "transparent"
+
+                                MaterialIcon {
+                                    anchors.centerIn: parent
+                                    text: copyMouse.copied ? "check" : "content_copy"
+                                    color: Colours.palette.m3onSurfaceVariant
+                                    fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
+                                }
+
+                                MouseArea {
+                                    id: copyMouse
+
+                                    property bool copied: false
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        Quickshell.clipboardText = delegateRoot.text;
+                                        copied = true;
+                                        copyTimer.restart();
+                                    }
+                                }
+
+                                Timer {
+                                    id: copyTimer
+
+                                    interval: 2000
+                                    onTriggered: copyMouse.copied = false
+                                }
+                            }
+
+                            MaterialIcon {
+                                text: "thumb_up"
+                                color: Colours.palette.m3onSurfaceVariant
+                                fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
+                            }
+
+                            MaterialIcon {
+                                text: "thumb_down"
+                                color: Colours.palette.m3onSurfaceVariant
+                                fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
                             }
                         }
                     }

@@ -121,6 +121,18 @@ fn execution_mode_serialization_and_parsing() {
         ExecutionMode::Yolo
     );
     assert_eq!(
+        ExecutionMode::from_str("turbo").unwrap(),
+        ExecutionMode::Yolo
+    );
+    assert_eq!(
+        ExecutionMode::from_str("request_review").unwrap(),
+        ExecutionMode::Safe
+    );
+    assert_eq!(
+        ExecutionMode::from_str("auto").unwrap(),
+        ExecutionMode::Yolo
+    );
+    assert_eq!(
         ExecutionMode::from_str("plan").unwrap(),
         ExecutionMode::PlanOnly
     );
@@ -301,9 +313,17 @@ fn chat_history_item_full_serialization_roundtrip() {
         subagent_role: Some("Code Reviewer".to_string()),
         diff: Some("--- a/foo.rs\n+++ b/foo.rs".to_string()),
         activity_steps: None,
+        files_changed_count: Some(3),
+        diff_add_total: Some(42),
+        diff_del_total: Some(10),
+        timestamp_str: Some("2m ago".to_string()),
     };
 
     let json = serde_json::to_string(&item).unwrap();
+    assert!(json.contains(r#""files_changed_count":3"#));
+    assert!(json.contains(r#""diff_add_total":42"#));
+    assert!(json.contains(r#""diff_del_total":10"#));
+    assert!(json.contains(r#""timestamp_str":"2m ago""#));
     assert!(json.contains(r#""item_type":"subagent""#));
     assert!(json.contains(r#""tool_call_id":"call_abc123""#));
     assert!(json.contains(r#""tool_name":"invoke_subagent""#));

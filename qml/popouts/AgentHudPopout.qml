@@ -231,7 +231,11 @@ PanelWindow {
                             status: history[i].status || "completed",
                             subagentRole: history[i].subagent_role || "",
                             diff: history[i].diff || "",
-                            activitySteps: history[i].activity_steps || []
+                            activitySteps: history[i].activity_steps || [],
+                            filesChangedCount: history[i].files_changed_count || 0,
+                            diffAddTotal: history[i].diff_add_total || 0,
+                            diffDelTotal: history[i].diff_del_total || 0,
+                            timestampStr: history[i].timestamp_str || ""
                         });
                     }
                     if (chatModel.count === 0) {

@@ -442,6 +442,7 @@ async fn test_antigravity_history_created_files_and_exit_code() {
 {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","tool_calls":[{"name":"write_file","args":{"Path":"qml/ThinkingRow.qml","Content":"line1\nline2\n"}}]}
 {"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"cargo test","toolSummary":"run cargo test"}}]}
 {"step_index":3,"source":"MODEL","type":"GENERIC","content":"Created At: 2026-11-11\nCommand exited with code 101.\n"}
+{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","content":"Done building component"}
 "#;
 
     tokio::fs::write(&log_path, sample_lines.trim())
@@ -470,4 +471,14 @@ async fn test_antigravity_history_created_files_and_exit_code() {
     assert_eq!(steps[1].target, "run cargo test");
     assert_eq!(steps[1].exit_code, Some(101));
     assert!(steps[1].detail.contains("Exited with code 101"));
+
+    // Step 4: Assistant message with files_changed_count
+    let assistant_msg = history
+        .iter()
+        .find(|m| m.sender == "assistant")
+        .expect("assistant message missing");
+    assert_eq!(assistant_msg.text, "Done building component");
+    assert_eq!(assistant_msg.files_changed_count, Some(1));
+    assert_eq!(assistant_msg.diff_add_total, Some(2));
+    assert_eq!(assistant_msg.diff_del_total, Some(0));
 }
