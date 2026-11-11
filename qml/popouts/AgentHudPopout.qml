@@ -214,6 +214,9 @@ PanelWindow {
                     root.projectList = data.payload.projects || [];
                 } else if (data.type === "session_switched") {
                     root.activeSessionId = data.payload.session_id || "";
+                    if (data.payload.platform) {
+                        chatView.currentPlatform = data.payload.platform;
+                    }
                     if (data.payload.workspace_path) {
                         root.currentWorkspacePath = data.payload.workspace_path;
                     }
@@ -314,14 +317,15 @@ PanelWindow {
         ws.sendTextMessage(JSON.stringify(req));
     }
 
-    function dispatchConfigUpdate(mode, thinking, platform) {
+    function dispatchConfigUpdate(mode, thinking, platform, model) {
         if (ws.status === WebSocket.Open) {
             ws.sendTextMessage(JSON.stringify({
                 type: "update_config",
                 payload: {
                     platform: platform || chatView.currentPlatform,
                     mode: mode || chatView.currentMode,
-                    thinking: thinking || "off"
+                    thinking: thinking || (chatView.currentThinkingLevel ? chatView.currentThinkingLevel.toLowerCase() : "off"),
+                    model: model || chatView.currentModel
                 }
             }));
         }
@@ -636,11 +640,15 @@ PanelWindow {
                     Layout.fillHeight: true
 
                     onModeSelected: function(mode) {
-                        root.dispatchConfigUpdate(mode, "off", chatView.currentPlatform);
+                        root.dispatchConfigUpdate(mode, chatView.currentThinkingLevel.toLowerCase(), chatView.currentPlatform, chatView.currentModel);
+                    }
+
+                    onModelSelected: function(model, thinking) {
+                        root.dispatchConfigUpdate(chatView.currentMode, thinking ? thinking.toLowerCase() : "off", chatView.currentPlatform, model);
                     }
 
                     onPlatformSelected: function(plat) {
-                        root.dispatchConfigUpdate(chatView.currentMode, "off", plat);
+                        root.dispatchConfigUpdate(chatView.currentMode, "off", plat, chatView.currentModel);
                         root.requestProjectList(plat);
                     }
 

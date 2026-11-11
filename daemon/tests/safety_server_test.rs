@@ -43,6 +43,7 @@ async fn server_handles_mode_update_and_tool_approval() {
         platform: "antigravity".to_string(),
         mode: "yolo".to_string(),
         thinking: "high".to_string(),
+        model: None,
     });
     sink.send(Message::Text(
         serde_json::to_string(&update_msg).unwrap().into(),

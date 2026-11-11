@@ -216,6 +216,10 @@ pub struct UpdateConfigPayload {
 
     /// Thinking effort budget level (e.g. `"off"`, `"low"`, `"medium"`, `"high"`).
     pub thinking: String,
+
+    /// Optional selected model identifier or name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// Payload for `search_files` requests.

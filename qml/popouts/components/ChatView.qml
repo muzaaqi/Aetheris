@@ -17,6 +17,8 @@ Item {
     property int mentionStartIndex: -1
     property string currentPlatform: "antigravity"
     property string currentMode: "turbo"
+    property string currentModel: currentPlatform === "claude" ? "Claude 3.7 Sonnet" : "Gemini 3.8 Flash"
+    property string currentThinkingLevel: currentPlatform === "claude" ? "" : "High"
     readonly property bool hasActivePopup: contextPopup.isOpen || modelPopup.isOpen || modePopup.isOpen || mentionPopup.visible
 
     signal sendRequested(string text, var attachments)
@@ -24,8 +26,19 @@ Item {
     signal toolApprovalRequested(string toolCallId, bool approved)
     signal modeSelected(string mode)
     signal platformSelected(string platform)
+    signal modelSelected(string model, string thinking)
     signal filesRequested()
     signal folderRequested()
+
+    onCurrentPlatformChanged: {
+        if (root.currentPlatform === "claude") {
+            root.currentModel = "Claude 3.7 Sonnet";
+            root.currentThinkingLevel = "";
+        } else {
+            root.currentModel = "Gemini 3.8 Flash";
+            root.currentThinkingLevel = "High";
+        }
+    }
 
     onVisibleChanged: {
         if (!root.visible) {
@@ -477,6 +490,8 @@ Item {
 
                 z: 100
                 currentPlatform: root.currentPlatform
+                currentModel: root.currentModel
+                currentThinkingLevel: root.currentThinkingLevel
                 anchors {
                     bottom: parent.top
                     bottomMargin: Tokens.spacing.small
@@ -484,9 +499,10 @@ Item {
                     leftMargin: Tokens.padding.medium + 36
                 }
 
-                onPlatformSelected: function(platform) {
-                    root.currentPlatform = platform;
-                    root.platformSelected(platform);
+                onModelSelected: function(model, thinking) {
+                    root.currentModel = model;
+                    root.currentThinkingLevel = thinking;
+                    root.modelSelected(model, thinking);
                     root.focusInput();
                 }
             }
@@ -776,9 +792,9 @@ Item {
                             }
 
                             StyledText {
-                                text: root.currentPlatform === "claude" ? "Claude Code"
-                                    : root.currentPlatform === "direct" ? "Direct LLM"
-                                    : "Antigravity"
+                                text: root.currentPlatform === "claude"
+                                    ? root.currentModel
+                                    : (root.currentModel + (root.currentThinkingLevel.length > 0 ? " " + root.currentThinkingLevel : ""))
                                 font: Tokens.font.label.small
                                 color: Colours.palette.m3onSurfaceVariant
                             }
