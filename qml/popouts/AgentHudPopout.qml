@@ -421,22 +421,10 @@ PanelWindow {
                 RowLayout {
                     anchors {
                         fill: parent
-                        leftMargin: Tokens.padding.large
+                        leftMargin: Tokens.padding.medium
                         rightMargin: Tokens.padding.medium
                     }
                     spacing: Tokens.spacing.small
-
-                    MaterialIcon {
-                        text: "smart_toy"
-                        color: root.wsConnected ? Colours.palette.m3primary : Colours.palette.m3outline
-                        fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
-                    }
-
-                    StyledText {
-                        text: "Aetheris HUD"
-                        font: Tokens.font.title.small
-                        color: Colours.palette.m3onSurface
-                    }
 
                     // Project Explorer sidebar toggle button
                     StyledRect {
