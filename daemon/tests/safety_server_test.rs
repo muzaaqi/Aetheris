@@ -27,7 +27,7 @@ async fn server_handles_mode_update_and_tool_approval() {
     let srv_reg = registry.clone();
     tokio::spawn(async move {
         aetheris_daemon::server::run_server_with_state(
-            &config, event_tx, shutdown, addr_tx, active_ws, srv_mode, srv_reg,
+            &config, event_tx, shutdown, addr_tx, active_ws, srv_mode, srv_reg, None,
         )
         .await
         .unwrap();

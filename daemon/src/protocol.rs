@@ -332,6 +332,16 @@ pub struct SessionInfo {
     pub last_modified: i64,
 }
 
+/// A historical chat message exchanged during a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatHistoryItem {
+    /// Message sender: `"user"` or `"assistant"`.
+    pub sender: String,
+
+    /// Plaintext message contents.
+    pub text: String,
+}
+
 /// Payload for `session_switched` responses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionSwitchedPayload {
@@ -346,6 +356,10 @@ pub struct SessionSwitchedPayload {
 
     /// Project workspace path.
     pub workspace_path: String,
+
+    /// Historical conversation messages for this session.
+    #[serde(default)]
+    pub messages: Vec<ChatHistoryItem>,
 }
 
 /// Payload for `file_results` responses.

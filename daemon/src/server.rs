@@ -39,11 +39,13 @@ pub async fn run_server(
         active_workspace,
         mode,
         registry,
+        None,
     )
     .await
 }
 
 /// Runs the local WebSocket server with explicitly shared execution mode and approval registry.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_server_with_state(
     config: &DaemonConfig,
     event_tx: broadcast::Sender<ServerMessage>,
@@ -52,6 +54,7 @@ pub async fn run_server_with_state(
     active_workspace: Arc<RwLock<Option<PathBuf>>>,
     execution_mode: Arc<RwLock<ExecutionMode>>,
     approval_registry: Arc<ApprovalRegistry>,
+    transcript_switch_tx: Option<tokio::sync::mpsc::Sender<PathBuf>>,
 ) -> Result<()> {
     let listener = TcpListener::bind(config.addr()).await?;
     let local_addr = listener.local_addr()?;
@@ -78,6 +81,7 @@ pub async fn run_server_with_state(
                         let client_active_ws = active_workspace.clone();
                         let client_mode = execution_mode.clone();
                         let client_registry = approval_registry.clone();
+                        let client_switch_tx = transcript_switch_tx.clone();
 
                         tokio::spawn(async move {
                             if let Err(e) = handle_client(
@@ -89,6 +93,7 @@ pub async fn run_server_with_state(
                                 client_active_ws,
                                 client_mode,
                                 client_registry,
+                                client_switch_tx,
                             ).await {
                                 tracing::debug!("Client {peer_addr} disconnected or error: {e}");
                             }
@@ -116,6 +121,7 @@ async fn handle_client(
     active_workspace: Arc<RwLock<Option<PathBuf>>>,
     execution_mode: Arc<RwLock<ExecutionMode>>,
     approval_registry: Arc<ApprovalRegistry>,
+    transcript_switch_tx: Option<tokio::sync::mpsc::Sender<PathBuf>>,
 ) -> Result<()> {
     let ws_stream = accept_async_with_config(stream, Some(ws_config)).await?;
     tracing::debug!("WebSocket handshake completed for {peer_addr}");
@@ -252,12 +258,28 @@ async fn handle_client(
                                 let active_id = active_session_id.read().await.clone();
                                 let projects = if platform == "claude" {
                                     if let Some(dir) = crate::session::default_claude_projects_dir() {
-                                        crate::session::scan_claude_projects(&dir, active_id.as_deref()).await.unwrap_or_default()
+                                        match crate::session::scan_claude_projects(&dir, active_id.as_deref()).await {
+                                            Ok(p) => p,
+                                            Err(e) => {
+                                                tracing::warn!("Failed to scan Claude projects from {}: {e}", dir.display());
+                                                Vec::new()
+                                            }
+                                        }
                                     } else {
                                         Vec::new()
                                     }
-                                } else if let Some(db) = crate::session::default_antigravity_db_path() {
-                                    crate::session::scan_antigravity_projects(&db, active_id.as_deref()).await.unwrap_or_default()
+                                } else if platform == "antigravity" {
+                                    if let Some(db) = crate::session::default_antigravity_db_path() {
+                                        match crate::session::scan_antigravity_projects(&db, active_id.as_deref()).await {
+                                            Ok(p) => p,
+                                            Err(e) => {
+                                                tracing::warn!("Failed to scan Antigravity projects from {}: {e}", db.display());
+                                                Vec::new()
+                                            }
+                                        }
+                                    } else {
+                                        Vec::new()
+                                    }
                                 } else {
                                     Vec::new()
                                 };
@@ -277,11 +299,41 @@ async fn handle_client(
                                 tracing::info!("SwitchSession requested for session: {}", payload.session_id);
                                 *active_session_id.write().await = Some(payload.session_id.clone());
 
+                                let mut session_title = String::new();
+                                let mut workspace_path = String::new();
+                                let mut messages = Vec::new();
+
+                                let platform = payload.platform.to_lowercase();
+                                if platform == "antigravity" {
+                                    if let Some(db) = crate::session::default_antigravity_db_path()
+                                        && let Ok(Some((t, ws))) = crate::session::get_session_details(&db, &payload.session_id).await
+                                    {
+                                        session_title = t;
+                                        workspace_path = ws.clone();
+                                        *active_workspace.write().await = Some(PathBuf::from(ws));
+                                    }
+
+                                    if let Some(home) = std::env::var_os("HOME") {
+                                        let transcript_file = PathBuf::from(home)
+                                            .join(".gemini/antigravity/brain")
+                                            .join(&payload.session_id)
+                                            .join(".system_generated/logs/transcript.jsonl");
+
+                                        if transcript_file.is_file() {
+                                            messages = crate::session::load_transcript_history(&transcript_file, 50).await;
+                                            if let Some(tx) = &transcript_switch_tx {
+                                                let _ = tx.send(transcript_file).await;
+                                            }
+                                        }
+                                    }
+                                }
+
                                 let resp = ServerMessage::SessionSwitched(crate::protocol::SessionSwitchedPayload {
                                     platform: payload.platform,
                                     session_id: payload.session_id,
-                                    title: String::new(),
-                                    workspace_path: String::new(),
+                                    title: session_title,
+                                    workspace_path,
+                                    messages,
                                 });
                                 if let Ok(json) = serde_json::to_string(&resp)
                                     && let Err(e) = sink.send(Message::Text(json.into())).await

@@ -262,6 +262,10 @@ fn list_projects_and_switch_session_roundtrips() {
         session_id: "sess_123".to_string(),
         title: "Test Session".to_string(),
         workspace_path: "/path/to/ws".to_string(),
+        messages: vec![aetheris_daemon::protocol::ChatHistoryItem {
+            sender: "user".to_string(),
+            text: "Hello".to_string(),
+        }],
     });
     let switched_json = serde_json::to_string(&switched_res).unwrap();
     let deserialized_switched: ServerMessage = serde_json::from_str(&switched_json).unwrap();

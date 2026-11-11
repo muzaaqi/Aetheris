@@ -42,6 +42,9 @@ pub enum SessionError {
 /// - 4 days ago: `"4d"`
 #[must_use]
 pub fn format_relative_time(epoch_secs: i64, now_epoch_secs: i64) -> String {
+    if epoch_secs <= 0 {
+        return String::new();
+    }
     if epoch_secs >= now_epoch_secs {
         return "just now".to_string();
     }
@@ -72,18 +75,20 @@ fn current_epoch_secs() -> i64 {
 fn parse_workspace_uri(uris_json: &str) -> (String, String) {
     let parsed: Vec<String> = serde_json::from_str(uris_json).unwrap_or_default();
     if let Some(first_uri) = parsed.first() {
-        let path_str = first_uri
+        let raw_path = first_uri
             .strip_prefix("file://")
             .unwrap_or(first_uri)
             .trim_end_matches('/');
+
+        let path_str = raw_path.replace("%20", " ");
 
         let name = path_str
             .rsplit('/')
             .find(|seg| !seg.is_empty())
             .unwrap_or("Default")
-            .replace("%20", " ");
+            .to_string();
 
-        (path_str.to_string(), name)
+        (path_str, name)
     } else {
         ("/".to_string(), "Default".to_string())
     }
@@ -117,13 +122,16 @@ fn scan_antigravity_projects_sync(
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )?;
 
+    // Busy timeout prevents immediate SQLITE_BUSY failure when Antigravity writes WAL
+    conn.busy_timeout(std::time::Duration::from_millis(1000))?;
+
     // PRAGMA query_only = ON ensures zero locks or writes against active WAL
     conn.execute_batch("PRAGMA query_only = ON;")?;
 
     let mut stmt = conn.prepare(
         "SELECT conversation_id, title, workspace_uris, strftime('%s', last_modified_time)
          FROM conversation_summaries
-         WHERE nesting_depth = 0 AND title != ''
+         WHERE nesting_depth = 0
          ORDER BY last_modified_time DESC;",
     )?;
 
@@ -132,12 +140,18 @@ fn scan_antigravity_projects_sync(
 
     let rows = stmt.query_map([], |row| {
         let id: String = row.get(0)?;
-        let title: String = row.get(1)?;
+        let raw_title: String = row.get(1)?;
         let uris_json: String = row.get(2)?;
         let timestamp_str: Option<String> = row.get(3)?;
         let last_modified: i64 = timestamp_str
             .and_then(|s| s.parse::<i64>().ok())
             .unwrap_or(0);
+
+        let title = if raw_title.trim().is_empty() {
+            "New Conversation".to_string()
+        } else {
+            raw_title
+        };
 
         Ok((id, title, uris_json, last_modified))
     })?;
@@ -165,7 +179,7 @@ fn scan_antigravity_projects_sync(
     let mut projects: Vec<ProjectInfo> = project_map
         .into_iter()
         .map(|(path, (name, sessions))| ProjectInfo {
-            id: name.clone(),
+            id: path.clone(),
             name,
             path,
             sessions,
@@ -290,4 +304,118 @@ pub fn default_claude_projects_dir() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
     let dir = PathBuf::from(home).join(".claude/projects");
     if dir.exists() { Some(dir) } else { None }
+}
+
+/// Queries `conversation_summaries.db` for a specific session's display title and project workspace path.
+pub async fn get_session_details(
+    db_path: &Path,
+    session_id: &str,
+) -> Result<Option<(String, String)>, SessionError> {
+    if !db_path.exists() {
+        return Ok(None);
+    }
+    let db_path_buf = db_path.to_path_buf();
+    let session_id_owned = session_id.to_string();
+
+    tokio::task::spawn_blocking(move || {
+        let conn = Connection::open_with_flags(
+            &db_path_buf,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_millis(1000))?;
+        conn.execute_batch("PRAGMA query_only = ON;")?;
+
+        let mut stmt = conn.prepare(
+            "SELECT title, workspace_uris FROM conversation_summaries WHERE conversation_id = ?1 LIMIT 1;",
+        )?;
+
+        let mut rows = stmt.query([&session_id_owned])?;
+        if let Some(row) = rows.next()? {
+            let raw_title: String = row.get(0)?;
+            let uris_json: String = row.get(1)?;
+            let (path, _) = parse_workspace_uri(&uris_json);
+            let display_title = if raw_title.trim().is_empty() {
+                "New Conversation".to_string()
+            } else {
+                raw_title
+            };
+            Ok(Some((display_title, path)))
+        } else {
+            Ok(None)
+        }
+    })
+    .await?
+}
+
+/// Reads historical user and assistant messages from a transcript file (`transcript.jsonl`).
+///
+/// Bounded to `max_messages` to prevent excessive memory consumption (<15 MB RAM budget).
+pub async fn load_transcript_history(
+    transcript_path: &Path,
+    max_messages: usize,
+) -> Vec<crate::protocol::ChatHistoryItem> {
+    if !transcript_path.is_file() {
+        return Vec::new();
+    }
+
+    let file = match tokio::fs::File::open(transcript_path).await {
+        Ok(f) => f,
+        Err(_) => return Vec::new(),
+    };
+
+    use tokio::io::AsyncBufReadExt;
+    let reader = tokio::io::BufReader::new(file);
+    let mut lines = reader.lines();
+    let mut messages = Vec::new();
+
+    while let Ok(Some(line)) = lines.next_line().await {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            let source = val.get("source").and_then(|s| s.as_str()).unwrap_or("");
+            let entry_type = val.get("type").and_then(|t| t.as_str()).unwrap_or("");
+
+            if source == "USER_EXPLICIT" || entry_type == "USER_INPUT" {
+                if let Some(content) = val.get("content").and_then(|c| c.as_str()) {
+                    let clean_text = content
+                        .strip_prefix("<USER_REQUEST>")
+                        .and_then(|s| s.split("</USER_REQUEST>").next())
+                        .unwrap_or(content)
+                        .trim();
+                    if !clean_text.is_empty() {
+                        messages.push(crate::protocol::ChatHistoryItem {
+                            sender: "user".to_string(),
+                            text: clean_text.to_string(),
+                        });
+                    }
+                }
+            } else if source == "MODEL"
+                || entry_type == "PLANNER_RESPONSE"
+                || entry_type == "MODEL_RESPONSE"
+            {
+                let content = val.get("content").and_then(|c| c.as_str()).unwrap_or("");
+                let thinking = val.get("thinking").and_then(|t| t.as_str()).unwrap_or("");
+                let text = if !content.is_empty() {
+                    content
+                } else {
+                    thinking
+                };
+                if !text.is_empty() {
+                    messages.push(crate::protocol::ChatHistoryItem {
+                        sender: "assistant".to_string(),
+                        text: text.to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    if messages.len() > max_messages {
+        messages = messages.split_off(messages.len() - max_messages);
+    }
+
+    messages
 }

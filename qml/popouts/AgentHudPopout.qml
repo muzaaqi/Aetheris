@@ -155,17 +155,35 @@ PanelWindow {
                     root.projectList = data.payload.projects || [];
                 } else if (data.type === "session_switched") {
                     root.activeSessionId = data.payload.session_id || "";
+                    if (data.payload.workspace_path) {
+                        root.currentWorkspacePath = data.payload.workspace_path;
+                    }
                     chatModel.clear();
-                    chatModel.append({
-                        sender: "assistant",
-                        text: "Switched to session: " + (data.payload.title || data.payload.session_id),
-                        toolCallId: "",
-                        toolName: "",
-                        toolArgs: "",
-                        requiresApproval: false,
-                        status: "completed",
-                        diff: ""
-                    });
+                    const history = data.payload.messages || [];
+                    for (let i = 0; i < history.length; i++) {
+                        chatModel.append({
+                            sender: history[i].sender,
+                            text: history[i].text,
+                            toolCallId: "",
+                            toolName: "",
+                            toolArgs: "",
+                            requiresApproval: false,
+                            status: "completed",
+                            diff: ""
+                        });
+                    }
+                    if (chatModel.count === 0) {
+                        chatModel.append({
+                            sender: "assistant",
+                            text: "Switched to session: " + (data.payload.title || data.payload.session_id),
+                            toolCallId: "",
+                            toolName: "",
+                            toolArgs: "",
+                            requiresApproval: false,
+                            status: "completed",
+                            diff: ""
+                        });
+                    }
                 }
             } catch (e) {
                 console.warn("Failed to parse Aetheris message:", e);
@@ -518,12 +536,20 @@ PanelWindow {
                 ProjectExplorer {
                     id: projectExplorer
 
-                    visible: root.isSidebarOpen
+                    Layout.preferredWidth: root.isSidebarOpen ? 260 : 0
+                    visible: Layout.preferredWidth > 0
+                    clip: true
                     projects: root.projectList
                     activeSessionId: root.activeSessionId
                     currentPlatform: chatView.currentPlatform
-                    Layout.preferredWidth: 260
                     Layout.fillHeight: true
+
+                    Behavior on Layout.preferredWidth {
+                        NumberAnimation {
+                            duration: 180
+                            easing.type: Easing.OutCubic
+                        }
+                    }
 
                     onPlatformChanged: function(plat) {
                         chatView.currentPlatform = plat;

@@ -125,7 +125,6 @@ StyledRect {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (root.currentPlatform !== platTab.modelData.id) {
-                                    root.currentPlatform = platTab.modelData.id;
                                     root.platformChanged(platTab.modelData.id);
                                 }
                             }
@@ -314,61 +313,66 @@ StyledRect {
                     }
                 }
 
-                // Sessions List under Project
-                ColumnLayout {
-                    visible: projectDelegate.isExpanded
-                    spacing: 2
+                // Sessions List under Project (loaded lazily when expanded)
+                Loader {
+                    id: sessionLoader
+
+                    active: projectDelegate.isExpanded
+                    visible: active
                     Layout.fillWidth: true
                     Layout.leftMargin: Tokens.padding.medium
 
-                    Repeater {
-                        id: sessionRepeater
+                    sourceComponent: ColumnLayout {
+                        spacing: 2
 
-                        model: projectDelegate.modelData.sessions || []
+                        Repeater {
+                            id: sessionRepeater
 
-                        delegate: StyledRect {
-                            id: sessionItem
+                            model: projectDelegate.modelData.sessions || []
 
-                            required property var modelData
-                            readonly property bool isActive: root.activeSessionId === modelData.id
+                            delegate: StyledRect {
+                                id: sessionItem
 
-                            implicitHeight: 32
-                            radius: Tokens.rounding.medium
-                            color: isActive ? Colours.palette.m3surfaceContainerHighest : "transparent"
-                            border.color: isActive ? Colours.palette.m3outlineVariant : "transparent"
-                            border.width: isActive ? 1 : 0
-                            Layout.fillWidth: true
+                                required property var modelData
+                                readonly property bool isActive: root.activeSessionId === modelData.id
 
-                            RowLayout {
-                                spacing: Tokens.spacing.small
-                                anchors {
-                                    fill: parent
-                                    leftMargin: Tokens.padding.small
-                                    rightMargin: Tokens.padding.small
-                                }
-
-                                StyledText {
-                                    text: sessionItem.modelData.title || "Untitled Session"
-                                    font: Tokens.font.body.small
-                                    color: sessionItem.isActive ? Colours.palette.m3onSurface : Colours.palette.m3onSurfaceVariant
-                                    elide: Text.ElideRight
-                                    Layout.fillWidth: true
-                                }
-
-                                StyledText {
-                                    text: sessionItem.modelData.time_ago || ""
-                                    font: Tokens.font.label.small
-                                    color: Colours.palette.m3outline
-                                }
-                            }
-
-                            StateLayer {
-                                anchors.fill: parent
+                                implicitHeight: 32
                                 radius: Tokens.rounding.medium
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    root.activeSessionId = sessionItem.modelData.id;
-                                    root.sessionSelected(root.currentPlatform, projectDelegate.modelData.id, sessionItem.modelData.id);
+                                color: isActive ? Colours.palette.m3surfaceContainerHighest : "transparent"
+                                border.color: isActive ? Colours.palette.m3outlineVariant : "transparent"
+                                border.width: isActive ? 1 : 0
+                                Layout.fillWidth: true
+
+                                RowLayout {
+                                    spacing: Tokens.spacing.small
+                                    anchors {
+                                        fill: parent
+                                        leftMargin: Tokens.padding.small
+                                        rightMargin: Tokens.padding.small
+                                    }
+
+                                    StyledText {
+                                        text: sessionItem.modelData.title || "Untitled Session"
+                                        font: Tokens.font.body.small
+                                        color: sessionItem.isActive ? Colours.palette.m3onSurface : Colours.palette.m3onSurfaceVariant
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+
+                                    StyledText {
+                                        text: sessionItem.modelData.time_ago || ""
+                                        font: Tokens.font.label.small
+                                        color: Colours.palette.m3outline
+                                    }
+                                }
+
+                                StateLayer {
+                                    anchors.fill: parent
+                                    radius: Tokens.rounding.medium
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        root.sessionSelected(root.currentPlatform, projectDelegate.modelData.id, sessionItem.modelData.id);
+                                    }
                                 }
                             }
                         }

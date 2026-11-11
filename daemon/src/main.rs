@@ -42,6 +42,8 @@ async fn main() -> Result<()> {
         crate::protocol::ExecutionMode::Safe,
     ));
     let approval_registry = std::sync::Arc::new(crate::interception::ApprovalRegistry::new());
+    let (transcript_switch_tx, mut transcript_switch_rx) =
+        tokio::sync::mpsc::channel::<std::path::PathBuf>(16);
 
     // Spawn server task
     let server_config = config.clone();
@@ -50,6 +52,7 @@ async fn main() -> Result<()> {
     let server_active_ws = active_workspace.clone();
     let server_mode = execution_mode.clone();
     let server_reg = approval_registry.clone();
+    let server_switch_tx = Some(transcript_switch_tx);
     let mut server_task = tokio::spawn(async move {
         crate::server::run_server_with_state(
             &server_config,
@@ -59,6 +62,7 @@ async fn main() -> Result<()> {
             server_active_ws,
             server_mode,
             server_reg,
+            server_switch_tx,
         )
         .await
     });
@@ -104,7 +108,15 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        transcript_shutdown.cancelled().await;
+        loop {
+            tokio::select! {
+                _ = transcript_shutdown.cancelled() => break,
+                Some(new_path) = transcript_switch_rx.recv() => {
+                    tracing::info!("Switching transcript watcher to {}", new_path.display());
+                    let _ = watcher.watch_file(new_path).await;
+                }
+            }
+        }
     });
 
     // Log bound address once available
