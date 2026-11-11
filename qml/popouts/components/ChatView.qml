@@ -171,14 +171,19 @@ Item {
                     property string status: typeof model !== "undefined" && typeof model.status !== "undefined" ? model.status : "completed"
                     property string subagentRole: typeof model !== "undefined" && typeof model.subagentRole !== "undefined" ? model.subagentRole : ""
                     property string diff: typeof model !== "undefined" && typeof model.diff !== "undefined" ? model.diff : ""
+                    property var activitySteps: typeof model !== "undefined" && typeof model.activitySteps !== "undefined" ? model.activitySteps : []
 
-                    readonly property bool isSubagent: sender === "subagent" || itemType === "subagent"
-                    readonly property bool isTool: (sender === "tool" || itemType === "tool") && toolName.length > 0
-                    readonly property bool isTask: sender === "task" || itemType === "task"
+                    readonly property bool isActivity: sender === "activity" || itemType === "activity"
+                    readonly property bool isThinking: sender === "thinking" || itemType === "thinking"
+                    readonly property bool isSubagent: (sender === "subagent" || itemType === "subagent") && !isActivity
+                    readonly property bool isTool: (sender === "tool" || itemType === "tool") && toolName.length > 0 && requiresApproval && status === "pending"
+                    readonly property bool isTask: (sender === "task" || itemType === "task") && !isActivity
                     readonly property bool isUser: sender === "user"
 
                     width: messageListView.width
-                    implicitHeight: isSubagent ? subagentCard.implicitHeight + Tokens.spacing.extraSmall
+                    implicitHeight: isActivity ? activityGroup.implicitHeight + Tokens.spacing.extraSmall
+                                  : isThinking ? thinkingRow.implicitHeight + Tokens.spacing.extraSmall
+                                  : isSubagent ? subagentCard.implicitHeight + Tokens.spacing.extraSmall
                                   : isTool ? toolCard.implicitHeight + Tokens.spacing.extraSmall
                                   : isTask ? taskPill.implicitHeight + Tokens.spacing.extraSmall
                                   : (bubbleRect.visible ? bubbleRect.implicitHeight + Tokens.spacing.extraSmall : 0)
@@ -186,7 +191,7 @@ Item {
                     StyledRect {
                         id: bubbleRect
 
-                        visible: !delegateRoot.isSubagent && !delegateRoot.isTool && !delegateRoot.isTask && (delegateRoot.text.length > 0 || delegateRoot.isUser)
+                        visible: !delegateRoot.isActivity && !delegateRoot.isThinking && !delegateRoot.isSubagent && !delegateRoot.isTool && !delegateRoot.isTask && (delegateRoot.text.length > 0 || delegateRoot.isUser)
                         width: Math.min(messageText.implicitWidth + Tokens.padding.medium * 2, delegateRoot.width * 0.85)
                         implicitHeight: messageText.implicitHeight + Tokens.padding.medium * 2
                         radius: Tokens.rounding.large
@@ -238,6 +243,24 @@ Item {
                         role: delegateRoot.subagentRole
                         status: delegateRoot.status
                         summary: delegateRoot.text
+                    }
+
+                    ActivityGroup {
+                        id: activityGroup
+
+                        visible: delegateRoot.isActivity
+                        width: delegateRoot.width
+                        headerText: delegateRoot.text
+                        status: delegateRoot.status
+                        activitySteps: delegateRoot.activitySteps
+                    }
+
+                    ThinkingRow {
+                        id: thinkingRow
+
+                        visible: delegateRoot.isThinking
+                        width: delegateRoot.width
+                        thinkingText: delegateRoot.text
                     }
 
                     StyledRect {

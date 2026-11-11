@@ -332,16 +332,44 @@ pub struct SessionInfo {
     pub last_modified: i64,
 }
 
+/// A single action step inside an activity step group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ActivityStep {
+    /// Action category: `"analyzed"`, `"edited"`, `"ran"`, `"killed"`, `"canceled"`, `"dispatched"`.
+    pub action: String,
+
+    /// Human-readable verb: `"Analyzed"`, `"Edited"`, `"Ran"`, `"Killed task"`, `"Canceled"`, `"Dispatched"`.
+    pub verb: String,
+
+    /// Icon identifier: `"rust"`, `"qml"`, `"terminal"`, `"file"`, `"subagent"`.
+    pub icon: String,
+
+    /// Target label: e.g. `"history.rs"`, `"preview.sh"`, `"grep tool_call_request"`, `"Codebase Researcher"`.
+    pub target: String,
+
+    /// Detail or line location: e.g. `"#L50-85"` or `""`.
+    #[serde(default)]
+    pub detail: String,
+
+    /// Added lines count for edits, if applicable (e.g. `Some(10)` -> `"+10"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_add: Option<i32>,
+
+    /// Deleted lines count for edits, if applicable (e.g. `Some(6)` -> `"-6"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_del: Option<i32>,
+}
+
 /// A historical chat message exchanged during a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ChatHistoryItem {
-    /// Message sender: `"user"` or `"assistant"`.
+    /// Message sender: `"user"`, `"assistant"`, `"activity"`, or `"thinking"`.
     pub sender: String,
 
     /// Plaintext message contents.
     pub text: String,
 
-    /// Item classification: `"chat"`, `"tool"`, `"subagent"`, or `"diff"`.
+    /// Item classification: `"chat"`, `"activity"`, `"thinking"`, `"tool"`, `"subagent"`, or `"diff"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_type: Option<String>,
 
@@ -368,6 +396,10 @@ pub struct ChatHistoryItem {
     /// Unified diff snippet for file edits or mutations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff: Option<String>,
+
+    /// Nested activity steps for grouped tool/activity sequences.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_steps: Option<Vec<ActivityStep>>,
 }
 
 /// Payload for `session_switched` responses.

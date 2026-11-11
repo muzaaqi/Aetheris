@@ -6,7 +6,338 @@
 use std::path::Path;
 use tokio::io::AsyncBufReadExt;
 
-use crate::protocol::ChatHistoryItem;
+use crate::protocol::{ActivityStep, ChatHistoryItem};
+
+/// Helper to detect an icon identifier based on file extension.
+pub fn detect_file_icon(path: &str) -> &'static str {
+    let lower = path.to_lowercase();
+    if lower.ends_with(".rs") {
+        "rust"
+    } else if lower.ends_with(".qml") {
+        "qml"
+    } else if lower.ends_with(".sh") || lower.ends_with(".bash") {
+        "terminal"
+    } else if lower.ends_with(".py") {
+        "python"
+    } else if lower.ends_with(".js")
+        || lower.ends_with(".ts")
+        || lower.ends_with(".jsx")
+        || lower.ends_with(".tsx")
+    {
+        "javascript"
+    } else {
+        "file"
+    }
+}
+
+/// Parses an Antigravity JSON tool call into a structured `ActivityStep`.
+pub fn parse_tool_call_to_activity_step(tool_call: &serde_json::Value) -> Option<ActivityStep> {
+    let name = tool_call.get("name").and_then(|n| n.as_str()).unwrap_or("");
+    if name.is_empty() {
+        return None;
+    }
+
+    let args = tool_call.get("args");
+
+    match name {
+        "read_file" => {
+            let path_raw = args
+                .and_then(|a| a.get("Path").or_else(|| a.get("path")))
+                .and_then(|p| p.as_str())
+                .unwrap_or("");
+            let file_name = path_raw
+                .rsplit('/')
+                .find(|s| !s.is_empty())
+                .unwrap_or(path_raw);
+            let icon = detect_file_icon(file_name).to_string();
+
+            let start_line = args
+                .and_then(|a| a.get("StartLine").or_else(|| a.get("start_line")))
+                .and_then(|l| l.as_i64());
+            let end_line = args
+                .and_then(|a| a.get("EndLine").or_else(|| a.get("end_line")))
+                .and_then(|l| l.as_i64());
+
+            let detail = match (start_line, end_line) {
+                (Some(s), Some(e)) => format!("#L{s}-{e}"),
+                (Some(s), None) => format!("#L{s}"),
+                _ => String::new(),
+            };
+
+            Some(ActivityStep {
+                action: "analyzed".to_string(),
+                verb: "Analyzed".to_string(),
+                icon,
+                target: file_name.to_string(),
+                detail,
+                diff_add: None,
+                diff_del: None,
+            })
+        }
+        "edit_file" => {
+            let path_raw = args
+                .and_then(|a| a.get("Path").or_else(|| a.get("path")))
+                .and_then(|p| p.as_str())
+                .unwrap_or("");
+            let file_name = path_raw
+                .rsplit('/')
+                .find(|s| !s.is_empty())
+                .unwrap_or(path_raw);
+            let icon = detect_file_icon(file_name).to_string();
+
+            let target_str = args
+                .and_then(|a| a.get("Target").or_else(|| a.get("target")))
+                .and_then(|t| t.as_str())
+                .unwrap_or("");
+            let rep_str = args
+                .and_then(|a| a.get("Replacement").or_else(|| a.get("replacement")))
+                .and_then(|r| r.as_str())
+                .unwrap_or("");
+
+            let del_count = if target_str.is_empty() {
+                0
+            } else {
+                target_str.lines().count() as i32
+            };
+            let add_count = if rep_str.is_empty() {
+                0
+            } else {
+                rep_str.lines().count() as i32
+            };
+
+            let detail = format!("+{add_count} -{del_count}");
+
+            Some(ActivityStep {
+                action: "edited".to_string(),
+                verb: "Edited".to_string(),
+                icon,
+                target: file_name.to_string(),
+                detail,
+                diff_add: Some(add_count),
+                diff_del: Some(del_count),
+            })
+        }
+        "write_file" => {
+            let path_raw = args
+                .and_then(|a| a.get("Path").or_else(|| a.get("path")))
+                .and_then(|p| p.as_str())
+                .unwrap_or("");
+            let file_name = path_raw
+                .rsplit('/')
+                .find(|s| !s.is_empty())
+                .unwrap_or(path_raw);
+            let icon = detect_file_icon(file_name).to_string();
+
+            let content_str = args
+                .and_then(|a| a.get("Content").or_else(|| a.get("content")))
+                .and_then(|c| c.as_str())
+                .unwrap_or("");
+            let add_count = if content_str.is_empty() {
+                0
+            } else {
+                content_str.lines().count() as i32
+            };
+            let detail = format!("+{add_count}");
+
+            Some(ActivityStep {
+                action: "edited".to_string(),
+                verb: "Created".to_string(),
+                icon,
+                target: file_name.to_string(),
+                detail,
+                diff_add: Some(add_count),
+                diff_del: Some(0),
+            })
+        }
+        "run_command" => {
+            let summary = args
+                .and_then(|a| a.get("toolSummary").or_else(|| a.get("tool_summary")))
+                .and_then(|s| s.as_str());
+
+            let target = if let Some(s) = summary
+                && !s.trim().is_empty()
+            {
+                s.trim().to_string()
+            } else if let Some(cmd) = args
+                .and_then(|a| a.get("CommandLine").or_else(|| a.get("command_line")))
+                .and_then(|c| c.as_str())
+            {
+                let first_line = cmd.lines().next().unwrap_or(cmd).trim();
+                if first_line.len() > 45 {
+                    format!("{}...", &first_line[..45])
+                } else {
+                    first_line.to_string()
+                }
+            } else {
+                "command".to_string()
+            };
+
+            Some(ActivityStep {
+                action: "ran".to_string(),
+                verb: "Ran".to_string(),
+                icon: "terminal".to_string(),
+                target,
+                detail: ">".to_string(),
+                diff_add: None,
+                diff_del: None,
+            })
+        }
+        "manage_task" => {
+            let action = args
+                .and_then(|a| a.get("Action").or_else(|| a.get("action")))
+                .and_then(|s| s.as_str())
+                .unwrap_or("");
+            let task_id = args
+                .and_then(|a| a.get("TaskId").or_else(|| a.get("task_id")))
+                .and_then(|s| s.as_str())
+                .unwrap_or("task");
+
+            let verb = if action.eq_ignore_ascii_case("kill") {
+                "Killed task".to_string()
+            } else {
+                "Task".to_string()
+            };
+
+            Some(ActivityStep {
+                action: "killed".to_string(),
+                verb,
+                icon: "terminal".to_string(),
+                target: task_id.to_string(),
+                detail: String::new(),
+                diff_add: None,
+                diff_del: None,
+            })
+        }
+        "invoke_subagent" => {
+            let role = args
+                .and_then(|a| {
+                    if let Some(obj) = a.as_object() {
+                        obj.get("Role")
+                            .or_else(|| obj.get("role"))
+                            .and_then(|r| r.as_str())
+                            .map(|s| s.to_string())
+                    } else if let Some(s) = a.as_str() {
+                        serde_json::from_str::<serde_json::Value>(s)
+                            .ok()
+                            .and_then(|v| {
+                                v.get("Role")
+                                    .or_else(|| v.get("role"))
+                                    .and_then(|r| r.as_str())
+                                    .map(|s| s.to_string())
+                            })
+                    } else {
+                        None
+                    }
+                })
+                .map(|s| {
+                    s.trim_matches('"')
+                        .trim_matches('\\')
+                        .trim_matches('"')
+                        .trim()
+                        .to_string()
+                })
+                .unwrap_or_else(|| "Subagent".to_string());
+
+            Some(ActivityStep {
+                action: "dispatched".to_string(),
+                verb: "Dispatched".to_string(),
+                icon: "subagent".to_string(),
+                target: role,
+                detail: ">".to_string(),
+                diff_add: None,
+                diff_del: None,
+            })
+        }
+        other => Some(ActivityStep {
+            action: "ran".to_string(),
+            verb: "Used".to_string(),
+            icon: "file".to_string(),
+            target: other.to_string(),
+            detail: ">".to_string(),
+            diff_add: None,
+            diff_del: None,
+        }),
+    }
+}
+
+/// Generates a natural group summary header title from a list of steps.
+pub fn compute_activity_group_title(steps: &[ActivityStep], is_running: bool) -> String {
+    if steps.is_empty() {
+        return if is_running {
+            "Working...".to_string()
+        } else {
+            "Activity".to_string()
+        };
+    }
+
+    if is_running && let Some(last) = steps.last() {
+        match last.action.as_str() {
+            "ran" => return format!("Running {}...", last.target),
+            "edited" => return format!("Editing {}...", last.target),
+            "analyzed" => return format!("Reading {}...", last.target),
+            _ => return format!("{}...", last.verb),
+        }
+    }
+
+    // Single step summary
+    if steps.len() == 1 {
+        let step = &steps[0];
+        match step.action.as_str() {
+            "ran" => return format!("Ran {} >", step.target),
+            "edited" => return format!("Edited {}", step.target),
+            "analyzed" => return format!("Analyzed {}", step.target),
+            _ => return format!("{} {}", step.verb, step.target),
+        }
+    }
+
+    let has_reads = steps.iter().any(|s| s.action == "analyzed");
+    let has_edits = steps.iter().any(|s| s.action == "edited");
+    let has_runs = steps.iter().any(|s| s.action == "ran");
+
+    if has_reads && has_runs && has_edits {
+        "Explored files, ran commands, edited files".to_string()
+    } else if has_reads && has_runs {
+        "Explored files, ran commands".to_string()
+    } else if has_reads && has_edits {
+        "Explored files, edited files".to_string()
+    } else if has_runs && has_edits {
+        "Ran commands, edited files".to_string()
+    } else if has_runs {
+        "Ran commands".to_string()
+    } else if has_reads {
+        "Explored files".to_string()
+    } else if has_edits {
+        "Edited files".to_string()
+    } else {
+        "Activity".to_string()
+    }
+}
+
+/// Appends activity steps to an existing activity group or creates a new one.
+fn append_activity_steps(messages: &mut Vec<ChatHistoryItem>, steps: Vec<ActivityStep>) {
+    if steps.is_empty() {
+        return;
+    }
+
+    if let Some(last) = messages.last_mut()
+        && last.item_type.as_deref() == Some("activity")
+        && let Some(ref mut existing_steps) = last.activity_steps
+    {
+        existing_steps.extend(steps);
+        last.text = compute_activity_group_title(existing_steps, false);
+        return;
+    }
+
+    let title = compute_activity_group_title(&steps, false);
+    messages.push(ChatHistoryItem {
+        sender: "activity".to_string(),
+        text: title,
+        item_type: Some("activity".to_string()),
+        status: Some("completed".to_string()),
+        activity_steps: Some(steps),
+        ..Default::default()
+    });
+}
 
 /// Reads historical user and assistant messages from a transcript file (`transcript.jsonl`).
 ///
@@ -56,6 +387,34 @@ pub async fn load_transcript_history(
                     }
                 }
             } else if entry_type == "PLANNER_RESPONSE" || entry_type == "MODEL_RESPONSE" {
+                // 1. Check for thinking block and emit as collapsible thinking item
+                if let Some(thinking) = val.get("thinking").and_then(|t| t.as_str()) {
+                    let clean_thinking = thinking.trim();
+                    if !clean_thinking.is_empty() {
+                        messages.push(ChatHistoryItem {
+                            sender: "thinking".to_string(),
+                            text: clean_thinking.to_string(),
+                            item_type: Some("thinking".to_string()),
+                            status: Some("completed".to_string()),
+                            ..Default::default()
+                        });
+                    }
+                }
+
+                // 2. Process tool calls into aggregated activity steps
+                if let Some(tool_calls) = val.get("tool_calls").and_then(|tc| tc.as_array()) {
+                    let mut steps = Vec::new();
+                    for tool_call in tool_calls {
+                        if let Some(step) = parse_tool_call_to_activity_step(tool_call) {
+                            steps.push(step);
+                        }
+                    }
+                    if !steps.is_empty() {
+                        append_activity_steps(&mut messages, steps);
+                    }
+                }
+
+                // 3. Process assistant content text if present
                 let content = val
                     .get("content")
                     .and_then(|c| c.as_str())
@@ -66,81 +425,9 @@ pub async fn load_transcript_history(
                         sender: "assistant".to_string(),
                         text: content.to_string(),
                         item_type: Some("chat".to_string()),
+                        status: Some("completed".to_string()),
                         ..Default::default()
                     });
-                }
-
-                if let Some(tool_calls) = val.get("tool_calls").and_then(|tc| tc.as_array()) {
-                    for tool_call in tool_calls {
-                        let name = tool_call.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                        if name.is_empty() {
-                            continue;
-                        }
-
-                        let tool_call_id = tool_call
-                            .get("id")
-                            .or_else(|| tool_call.get("tool_call_id"))
-                            .and_then(|id| id.as_str())
-                            .map(|s| s.to_string());
-
-                        if name == "invoke_subagent" {
-                            let role = tool_call.get("args").and_then(|a| {
-                                let raw = if let Some(obj) = a.as_object() {
-                                    obj.get("Role")
-                                        .or_else(|| obj.get("role"))
-                                        .and_then(|r| r.as_str())
-                                        .map(|s| s.to_string())
-                                } else if let Some(s) = a.as_str() {
-                                    serde_json::from_str::<serde_json::Value>(s).ok().and_then(
-                                        |v| {
-                                            v.get("Role")
-                                                .or_else(|| v.get("role"))
-                                                .and_then(|r| r.as_str())
-                                                .map(|s| s.to_string())
-                                        },
-                                    )
-                                } else {
-                                    None
-                                };
-                                raw.map(|s| {
-                                    s.trim_matches('"')
-                                        .trim_matches('\\')
-                                        .trim_matches('"')
-                                        .trim()
-                                        .to_string()
-                                })
-                            });
-
-                            messages.push(ChatHistoryItem {
-                                sender: "subagent".to_string(),
-                                text: String::new(),
-                                item_type: Some("subagent".to_string()),
-                                tool_call_id,
-                                subagent_role: role,
-                                status: Some("running".to_string()),
-                                ..Default::default()
-                            });
-                        } else {
-                            let tool_args = tool_call.get("args").map(|a| {
-                                if let Some(s) = a.as_str() {
-                                    s.to_string()
-                                } else {
-                                    a.to_string()
-                                }
-                            });
-
-                            messages.push(ChatHistoryItem {
-                                sender: "tool".to_string(),
-                                text: String::new(),
-                                item_type: Some("tool".to_string()),
-                                tool_call_id,
-                                tool_name: Some(name.to_string()),
-                                tool_args,
-                                status: Some("completed".to_string()),
-                                ..Default::default()
-                            });
-                        }
-                    }
                 }
             } else if source == "SYSTEM" || entry_type == "SYSTEM_MESSAGE" {
                 if let Some(content) = val.get("content").and_then(|c| c.as_str())
@@ -155,43 +442,17 @@ pub async fn load_transcript_history(
                             .unwrap_or("")
                             .trim();
 
-                        let content_text = if let Some(content_start) = msg_str.find("content=") {
-                            let raw = &msg_str[content_start + 8..];
-                            let trimmed = raw.trim_end();
-                            trimmed
-                                .strip_suffix("</SYSTEM_MESSAGE>")
-                                .unwrap_or(trimmed)
-                                .trim()
-                        } else {
-                            ""
-                        };
-
                         if sender.contains("task-") {
-                            messages.push(ChatHistoryItem {
-                                sender: "task".to_string(),
-                                text: "Task completed".to_string(),
-                                item_type: Some("task".to_string()),
-                                status: Some("completed".to_string()),
-                                ..Default::default()
-                            });
-                        } else if sender != "system" && !sender.is_empty() {
-                            if let Some(subagent_item) = messages.iter_mut().rev().find(|m| {
-                                m.item_type.as_deref() == Some("subagent")
-                                    && m.status.as_deref() == Some("running")
-                            }) {
-                                subagent_item.status = Some("completed".to_string());
-                                if !content_text.is_empty() {
-                                    subagent_item.text = content_text.to_string();
-                                }
-                            } else {
-                                messages.push(ChatHistoryItem {
-                                    sender: "subagent".to_string(),
-                                    text: content_text.to_string(),
-                                    item_type: Some("subagent".to_string()),
-                                    status: Some("completed".to_string()),
-                                    ..Default::default()
-                                });
-                            }
+                            let step = ActivityStep {
+                                action: "killed".to_string(),
+                                verb: "Task".to_string(),
+                                icon: "terminal".to_string(),
+                                target: "Task completed".to_string(),
+                                detail: String::new(),
+                                diff_add: None,
+                                diff_del: None,
+                            };
+                            append_activity_steps(&mut messages, vec![step]);
                         }
                     }
                 }
@@ -228,25 +489,89 @@ pub async fn load_transcript_history(
                 && let Some(msg) = val.get("message")
             {
                 let mut text = String::new();
-                if let Some(c_str) = msg.get("content").and_then(|c| c.as_str()) {
-                    text = c_str.to_string();
-                } else if let Some(c_arr) = msg.get("content").and_then(|c| c.as_array()) {
+                let mut claude_steps = Vec::new();
+
+                if let Some(c_arr) = msg.get("content").and_then(|c| c.as_array()) {
                     let mut parts = Vec::new();
                     for item in c_arr {
-                        if item.get("type").and_then(|t| t.as_str()) == Some("text")
+                        let item_type = item.get("type").and_then(|t| t.as_str());
+                        if item_type == Some("text")
                             && let Some(t) = item.get("text").and_then(|t| t.as_str())
                         {
                             parts.push(t);
+                        } else if item_type == Some("tool_use") {
+                            let tool_name = item.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                            let input = item.get("input");
+                            match tool_name {
+                                "Bash" => {
+                                    let cmd = input
+                                        .and_then(|i| i.get("command"))
+                                        .and_then(|c| c.as_str())
+                                        .unwrap_or("command");
+                                    claude_steps.push(ActivityStep {
+                                        action: "ran".to_string(),
+                                        verb: "Ran".to_string(),
+                                        icon: "terminal".to_string(),
+                                        target: cmd.to_string(),
+                                        detail: ">".to_string(),
+                                        diff_add: None,
+                                        diff_del: None,
+                                    });
+                                }
+                                "FileEdit" | "FileWrite" => {
+                                    let path = input
+                                        .and_then(|i| i.get("file_path").or_else(|| i.get("path")))
+                                        .and_then(|p| p.as_str())
+                                        .unwrap_or("file");
+                                    let fname =
+                                        path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(path);
+                                    claude_steps.push(ActivityStep {
+                                        action: "edited".to_string(),
+                                        verb: "Edited".to_string(),
+                                        icon: detect_file_icon(fname).to_string(),
+                                        target: fname.to_string(),
+                                        detail: String::new(),
+                                        diff_add: None,
+                                        diff_del: None,
+                                    });
+                                }
+                                "View" => {
+                                    let path = input
+                                        .and_then(|i| i.get("file_path").or_else(|| i.get("path")))
+                                        .and_then(|p| p.as_str())
+                                        .unwrap_or("file");
+                                    let fname =
+                                        path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(path);
+                                    claude_steps.push(ActivityStep {
+                                        action: "analyzed".to_string(),
+                                        verb: "Analyzed".to_string(),
+                                        icon: detect_file_icon(fname).to_string(),
+                                        target: fname.to_string(),
+                                        detail: String::new(),
+                                        diff_add: None,
+                                        diff_del: None,
+                                    });
+                                }
+                                _ => {}
+                            }
                         }
                     }
                     text = parts.join("\n");
+                } else if let Some(c_str) = msg.get("content").and_then(|c| c.as_str()) {
+                    text = c_str.to_string();
                 }
+
+                if !claude_steps.is_empty() {
+                    append_activity_steps(&mut messages, claude_steps);
+                }
+
                 let clean = text.trim();
                 if !clean.is_empty() {
                     messages.push(ChatHistoryItem {
                         sender: "assistant".to_string(),
                         text: clean.to_string(),
                         item_type: Some("chat".to_string()),
+                        status: Some("completed".to_string()),
                         ..Default::default()
                     });
                 }

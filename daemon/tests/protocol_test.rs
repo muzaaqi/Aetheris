@@ -300,6 +300,7 @@ fn chat_history_item_full_serialization_roundtrip() {
         status: Some("running".to_string()),
         subagent_role: Some("Code Reviewer".to_string()),
         diff: Some("--- a/foo.rs\n+++ b/foo.rs".to_string()),
+        activity_steps: None,
     };
 
     let json = serde_json::to_string(&item).unwrap();
@@ -309,6 +310,63 @@ fn chat_history_item_full_serialization_roundtrip() {
     assert!(json.contains(r#""status":"running""#));
     assert!(json.contains(r#""subagent_role":"Code Reviewer""#));
     assert!(json.contains(r#""diff":"--- a/foo.rs\n+++ b/foo.rs""#));
+
+    let deserialized: aetheris_daemon::protocol::ChatHistoryItem =
+        serde_json::from_str(&json).unwrap();
+    assert_eq!(item, deserialized);
+}
+
+#[test]
+fn activity_group_and_steps_serialization_roundtrip() {
+    use aetheris_daemon::protocol::ActivityStep;
+
+    let step1 = ActivityStep {
+        action: "analyzed".to_string(),
+        verb: "Analyzed".to_string(),
+        icon: "rust".to_string(),
+        target: "history.rs".to_string(),
+        detail: "#L50-85".to_string(),
+        diff_add: None,
+        diff_del: None,
+    };
+    let step2 = ActivityStep {
+        action: "edited".to_string(),
+        verb: "Edited".to_string(),
+        icon: "rust".to_string(),
+        target: "parser.rs".to_string(),
+        detail: "+1 -5".to_string(),
+        diff_add: Some(1),
+        diff_del: Some(5),
+    };
+    let step3 = ActivityStep {
+        action: "ran".to_string(),
+        verb: "Ran".to_string(),
+        icon: "terminal".to_string(),
+        target: "grep tool_call_request excluding target".to_string(),
+        detail: ">".to_string(),
+        diff_add: None,
+        diff_del: None,
+    };
+
+    let item = aetheris_daemon::protocol::ChatHistoryItem {
+        sender: "activity".to_string(),
+        text: "Explored files, ran commands, edited files".to_string(),
+        item_type: Some("activity".to_string()),
+        status: Some("completed".to_string()),
+        activity_steps: Some(vec![step1, step2, step3]),
+        ..Default::default()
+    };
+
+    let json = serde_json::to_string(&item).unwrap();
+    assert!(json.contains(r#""sender":"activity""#));
+    assert!(json.contains(r#""item_type":"activity""#));
+    assert!(json.contains(r#""activity_steps":[{""#));
+    assert!(json.contains(r#""action":"analyzed""#));
+    assert!(json.contains(r#""verb":"Analyzed""#));
+    assert!(json.contains(r#""target":"history.rs""#));
+    assert!(json.contains(r##""detail":"#L50-85""##));
+    assert!(json.contains(r#""diff_add":1"#));
+    assert!(json.contains(r#""diff_del":5"#));
 
     let deserialized: aetheris_daemon::protocol::ChatHistoryItem =
         serde_json::from_str(&json).unwrap();

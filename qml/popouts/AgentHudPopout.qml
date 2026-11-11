@@ -177,7 +177,8 @@ PanelWindow {
                                 requiresApproval: false,
                                 status: "completed",
                                 subagentRole: "",
-                                diff: ""
+                                diff: "",
+                                activitySteps: []
                             });
                         }
                     }
@@ -192,7 +193,8 @@ PanelWindow {
                         requiresApproval: data.payload.requires_approval === true,
                         status: data.payload.requires_approval ? "pending" : "approved",
                         subagentRole: "",
-                        diff: data.payload.diff || ""
+                        diff: data.payload.diff || "",
+                        activitySteps: []
                     });
                 } else if (data.type === "tool_call_result") {
                     for (let i = 0; i < chatModel.count; i++) {
@@ -228,7 +230,8 @@ PanelWindow {
                             requiresApproval: false,
                             status: history[i].status || "completed",
                             subagentRole: history[i].subagent_role || "",
-                            diff: history[i].diff || ""
+                            diff: history[i].diff || "",
+                            activitySteps: history[i].activity_steps || []
                         });
                     }
                     if (chatModel.count === 0) {
@@ -242,7 +245,8 @@ PanelWindow {
                             requiresApproval: false,
                             status: "completed",
                             subagentRole: "",
-                            diff: ""
+                            diff: "",
+                            activitySteps: []
                         });
                     }
                 }

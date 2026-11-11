@@ -366,11 +366,21 @@ async fn test_antigravity_history_separates_tools_and_omits_raw_thinking() {
     // Asserts:
     // 1. Raw thinking is NEVER emitted as an assistant message text
     assert!(
-        history.iter().all(|m| !m.text.contains("Thinking...")),
-        "Raw thinking leaked into chat history messages"
+        history
+            .iter()
+            .filter(|m| m.sender == "assistant")
+            .all(|m| !m.text.contains("Thinking...")),
+        "Raw thinking leaked into assistant chat history messages"
     );
 
-    // 2. User message text is "Fix parser", item_type == Some("chat")
+    // 2. Thinking item exists as its own collapsible block
+    let thinking_msg = history
+        .iter()
+        .find(|m| m.item_type.as_deref() == Some("thinking"))
+        .expect("thinking message missing");
+    assert_eq!(thinking_msg.text, "Thinking...");
+
+    // 3. User message text is "Fix parser", item_type == Some("chat")
     let user_msg = history
         .iter()
         .find(|m| m.sender == "user")
@@ -378,24 +388,22 @@ async fn test_antigravity_history_separates_tools_and_omits_raw_thinking() {
     assert_eq!(user_msg.text, "Fix parser");
     assert_eq!(user_msg.item_type.as_deref(), Some("chat"));
 
-    // 3. Tool call produces an item with item_type == Some("tool"), tool_name == Some("read_file")
-    let tool_msg = history
+    // 4. Activity group aggregates consecutive tool calls and subagent invocations
+    let activity_msg = history
         .iter()
-        .find(|m| m.item_type.as_deref() == Some("tool"))
-        .expect("tool message missing");
-    assert_eq!(tool_msg.tool_name.as_deref(), Some("read_file"));
+        .find(|m| m.item_type.as_deref() == Some("activity"))
+        .expect("activity group missing");
+    let steps = activity_msg
+        .activity_steps
+        .as_ref()
+        .expect("activity steps missing");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0].action, "analyzed");
+    assert_eq!(steps[0].target, "foo.rs");
+    assert_eq!(steps[1].action, "dispatched");
+    assert_eq!(steps[1].target, "Code Reviewer");
 
-    // 4. Subagent invocation produces an item with item_type == Some("subagent"), subagent_role == Some("Code Reviewer")
-    let subagent_msg = history
-        .iter()
-        .find(|m| m.item_type.as_deref() == Some("subagent"))
-        .expect("subagent message missing");
-    assert_eq!(subagent_msg.subagent_role.as_deref(), Some("Code Reviewer"));
-
-    // 5. Subagent system message produces/updates subagent result with status == Some("completed")
-    assert_eq!(subagent_msg.status.as_deref(), Some("completed"));
-
-    // 6. Final message is sender == "assistant", text == "All fixed!"
+    // 5. Final message is sender == "assistant", text == "All fixed!"
     let last_msg = history.last().expect("history should not be empty");
     assert_eq!(last_msg.sender, "assistant");
     assert_eq!(last_msg.text, "All fixed!");
@@ -417,8 +425,9 @@ async fn test_antigravity_history_task_message() {
 
     let history = aetheris_daemon::session::load_transcript_history(&log_path, 20).await;
     assert_eq!(history.len(), 1);
-    assert_eq!(history[0].sender, "task");
-    assert_eq!(history[0].item_type.as_deref(), Some("task"));
-    assert_eq!(history[0].text, "Task completed");
-    assert_eq!(history[0].status.as_deref(), Some("completed"));
+    let act = &history[0];
+    assert_eq!(act.item_type.as_deref(), Some("activity"));
+    let steps = act.activity_steps.as_ref().expect("activity steps missing");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].target, "Task completed");
 }
