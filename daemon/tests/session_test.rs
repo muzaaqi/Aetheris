@@ -343,3 +343,82 @@ async fn test_scan_real_claude_projects_if_present() {
     }
     assert!(!projects.is_empty());
 }
+
+#[tokio::test]
+async fn test_antigravity_history_separates_tools_and_omits_raw_thinking() {
+    let dir = tempdir().unwrap();
+    let log_path = dir.path().join("transcript.jsonl");
+
+    let sample_lines = r#"
+{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>Fix parser</USER_REQUEST>"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","thinking":"Thinking...","content":"","tool_calls":[{"name":"read_file","args":{"Path":"foo.rs"}}]}
+{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","tool_calls":[{"name":"invoke_subagent","args":{"Role":"Code Reviewer","TypeName":"research"}}]}
+{"step_index":3,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-11-10T15:09:12Z sender=subagent-uuid-123 priority=MESSAGE_PRIORITY_HIGH content=Review passed"}
+{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","content":"All fixed!"}
+"#;
+
+    tokio::fs::write(&log_path, sample_lines.trim())
+        .await
+        .unwrap();
+
+    let history = aetheris_daemon::session::load_transcript_history(&log_path, 20).await;
+
+    // Asserts:
+    // 1. Raw thinking is NEVER emitted as an assistant message text
+    assert!(
+        history.iter().all(|m| !m.text.contains("Thinking...")),
+        "Raw thinking leaked into chat history messages"
+    );
+
+    // 2. User message text is "Fix parser", item_type == Some("chat")
+    let user_msg = history
+        .iter()
+        .find(|m| m.sender == "user")
+        .expect("user message missing");
+    assert_eq!(user_msg.text, "Fix parser");
+    assert_eq!(user_msg.item_type.as_deref(), Some("chat"));
+
+    // 3. Tool call produces an item with item_type == Some("tool"), tool_name == Some("read_file")
+    let tool_msg = history
+        .iter()
+        .find(|m| m.item_type.as_deref() == Some("tool"))
+        .expect("tool message missing");
+    assert_eq!(tool_msg.tool_name.as_deref(), Some("read_file"));
+
+    // 4. Subagent invocation produces an item with item_type == Some("subagent"), subagent_role == Some("Code Reviewer")
+    let subagent_msg = history
+        .iter()
+        .find(|m| m.item_type.as_deref() == Some("subagent"))
+        .expect("subagent message missing");
+    assert_eq!(subagent_msg.subagent_role.as_deref(), Some("Code Reviewer"));
+
+    // 5. Subagent system message produces/updates subagent result with status == Some("completed")
+    assert_eq!(subagent_msg.status.as_deref(), Some("completed"));
+
+    // 6. Final message is sender == "assistant", text == "All fixed!"
+    let last_msg = history.last().expect("history should not be empty");
+    assert_eq!(last_msg.sender, "assistant");
+    assert_eq!(last_msg.text, "All fixed!");
+    assert_eq!(last_msg.item_type.as_deref(), Some("chat"));
+}
+
+#[tokio::test]
+async fn test_antigravity_history_task_message() {
+    let dir = tempdir().unwrap();
+    let log_path = dir.path().join("transcript.jsonl");
+
+    let sample_lines = r#"
+{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-11-10T15:09:12Z sender=uuid/task-456 priority=MESSAGE_PRIORITY_HIGH content=Task completed"}
+"#;
+
+    tokio::fs::write(&log_path, sample_lines.trim())
+        .await
+        .unwrap();
+
+    let history = aetheris_daemon::session::load_transcript_history(&log_path, 20).await;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].sender, "task");
+    assert_eq!(history[0].item_type.as_deref(), Some("task"));
+    assert_eq!(history[0].text, "Task completed");
+    assert_eq!(history[0].status.as_deref(), Some("completed"));
+}
