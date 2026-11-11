@@ -10,7 +10,51 @@ Item {
     property string headerText: "Activity"
     property string status: "completed"
     property var activitySteps: []
-    property bool isExpanded: true
+    property bool userToggled: false
+    property bool isExpanded: status === "running"
+
+    onStatusChanged: {
+        if (!root.userToggled) {
+            root.isExpanded = (root.status === "running");
+        }
+    }
+
+    readonly property string dynamicRunningTitle: {
+        if (parsedSteps.length === 0)
+            return "Working...";
+        var last = parsedSteps[parsedSteps.length - 1];
+        if (!last)
+            return "Working...";
+        var target = last.target || "";
+        switch (last.action) {
+            case "ran":
+                return "Running " + (target.length > 0 ? target : "command");
+            case "edited":
+                return "Editing " + (target.length > 0 ? target : "file");
+            case "created":
+                return "Creating " + (target.length > 0 ? target : "file");
+            case "analyzed":
+                return "Reading " + (target.length > 0 ? target : "file");
+            case "dispatched":
+                return "Running " + (target.length > 0 ? target : "subagent");
+            case "killed":
+                return "Killed task " + target;
+            case "canceled":
+                return "Canceled " + target;
+            default:
+                return (last.verb || "Working") + (target.length > 0 ? (" " + target) : "");
+        }
+    }
+
+    readonly property string displayTitle: {
+        if (root.status === "running") {
+            return root.dynamicRunningTitle;
+        }
+        if (root.headerText && root.headerText.length > 0 && root.headerText !== "Activity") {
+            return root.headerText;
+        }
+        return "Worked";
+    }
 
     readonly property var parsedSteps: {
         if (!root.activitySteps)
@@ -74,7 +118,7 @@ Item {
                 spacing: Tokens.spacing.small
 
                 StyledText {
-                    text: root.headerText
+                    text: root.displayTitle
                     font: Tokens.font.body.small
                     color: Colours.palette.m3onSurfaceVariant
                     Layout.fillWidth: true
@@ -95,6 +139,7 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
+                    root.userToggled = true;
                     root.isExpanded = !root.isExpanded;
                 }
             }
@@ -221,9 +266,9 @@ Item {
                 spacing: Tokens.spacing.small
 
                 StyledText {
-                    text: "Working..."
+                    text: "Working"
                     font: Tokens.font.body.small
-                    color: Colours.palette.m3primary
+                    color: Colours.palette.m3outline
                 }
             }
         }

@@ -267,8 +267,84 @@ pub fn parse_tool_call_to_activity_step(tool_call: &serde_json::Value) -> Option
     }
 }
 
+/// Parses an ISO 8601 UTC or offset datetime string into unix epoch seconds.
+pub fn parse_iso_epoch_secs(s: &str) -> Option<i64> {
+    if s.len() < 19 {
+        return None;
+    }
+    let year: i64 = s.get(0..4)?.parse().ok()?;
+    let month: i64 = s.get(5..7)?.parse().ok()?;
+    let day: i64 = s.get(8..10)?.parse().ok()?;
+    let hour: i64 = s.get(11..13)?.parse().ok()?;
+    let min: i64 = s.get(14..16)?.parse().ok()?;
+    let sec: i64 = s.get(17..19)?.parse().ok()?;
+
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&min)
+        || !(0..=60).contains(&sec)
+    {
+        return None;
+    }
+
+    let days_before_month = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    let is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+    let mut total_days =
+        (year - 1970) * 365 + (year - 1969) / 4 - (year - 1901) / 100 + (year - 1601) / 400;
+    total_days += days_before_month[(month - 1) as usize];
+    if month > 2 && is_leap {
+        total_days += 1;
+    }
+    total_days += day - 1;
+
+    let mut epoch = total_days * 86400 + hour * 3600 + min * 60 + sec;
+
+    let rest = &s[19..];
+    if let Some(plus_idx) = rest.find('+') {
+        let tz = &rest[plus_idx + 1..];
+        if tz.len() >= 5 {
+            let tz_h: i64 = tz.get(0..2).and_then(|v| v.parse().ok()).unwrap_or(0);
+            let tz_m: i64 = tz.get(3..5).and_then(|v| v.parse().ok()).unwrap_or(0);
+            epoch -= tz_h * 3600 + tz_m * 60;
+        }
+    } else if let Some(minus_idx) = rest.find('-') {
+        let tz = &rest[minus_idx + 1..];
+        if tz.len() >= 5 {
+            let tz_h: i64 = tz.get(0..2).and_then(|v| v.parse().ok()).unwrap_or(0);
+            let tz_m: i64 = tz.get(3..5).and_then(|v| v.parse().ok()).unwrap_or(0);
+            epoch += tz_h * 3600 + tz_m * 60;
+        }
+    }
+
+    Some(epoch)
+}
+
+/// Formats a duration in seconds to a human-readable duration string (e.g. "45s", "3m", "1h 15m").
+pub fn format_duration_secs(secs: i64) -> String {
+    let s = secs.max(1);
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        let mins = s / 60;
+        format!("{mins}m")
+    } else {
+        let hours = s / 3600;
+        let mins = (s % 3600) / 60;
+        if mins > 0 {
+            format!("{hours}h {mins}m")
+        } else {
+            format!("{hours}h")
+        }
+    }
+}
+
 /// Generates a natural group summary header title from a list of steps.
-pub fn compute_activity_group_title(steps: &[ActivityStep], is_running: bool) -> String {
+pub fn compute_activity_group_title(
+    steps: &[ActivityStep],
+    is_running: bool,
+    duration_secs: Option<i64>,
+) -> String {
     if steps.is_empty() {
         return if is_running {
             "Working...".to_string()
@@ -283,11 +359,18 @@ pub fn compute_activity_group_title(steps: &[ActivityStep], is_running: bool) ->
             "edited" => return format!("Editing {}...", last.target),
             "created" => return format!("Creating {}...", last.target),
             "analyzed" => return format!("Reading {}...", last.target),
+            "dispatched" => return format!("Running {}...", last.target),
+            "killed" => return format!("Killed task {}...", last.target),
+            "canceled" => return format!("Canceled {}...", last.target),
             _ => return format!("{}...", last.verb),
         }
     }
 
-    // Single step summary
+    if let Some(secs) = duration_secs {
+        return format!("Worked for {}", format_duration_secs(secs));
+    }
+
+    // Single step summary fallback
     if steps.len() == 1 {
         let step = &steps[0];
         match step.action.as_str() {
@@ -329,7 +412,11 @@ pub fn compute_activity_group_title(steps: &[ActivityStep], is_running: bool) ->
 }
 
 /// Appends activity steps to an existing activity group or creates a new one.
-fn append_activity_steps(messages: &mut Vec<ChatHistoryItem>, steps: Vec<ActivityStep>) {
+fn append_activity_steps(
+    messages: &mut Vec<ChatHistoryItem>,
+    steps: Vec<ActivityStep>,
+    duration_secs: Option<i64>,
+) {
     if steps.is_empty() {
         return;
     }
@@ -339,11 +426,11 @@ fn append_activity_steps(messages: &mut Vec<ChatHistoryItem>, steps: Vec<Activit
         && let Some(ref mut existing_steps) = last.activity_steps
     {
         existing_steps.extend(steps);
-        last.text = compute_activity_group_title(existing_steps, false);
+        last.text = compute_activity_group_title(existing_steps, false, duration_secs);
         return;
     }
 
-    let title = compute_activity_group_title(&steps, false);
+    let title = compute_activity_group_title(&steps, false, duration_secs);
     messages.push(ChatHistoryItem {
         sender: "activity".to_string(),
         text: title,
@@ -378,6 +465,8 @@ pub async fn load_transcript_history(
     let mut turn_add = 0;
     let mut turn_del = 0;
     let mut turn_timestamp: Option<String> = None;
+    let mut turn_start_epoch: Option<i64> = None;
+    let mut turn_last_epoch: Option<i64> = None;
 
     while let Ok(Some(line)) = lines.next_line().await {
         let trimmed = line.trim();
@@ -389,11 +478,27 @@ pub async fn load_transcript_history(
             let source = val.get("source").and_then(|s| s.as_str()).unwrap_or("");
             let entry_type = val.get("type").and_then(|t| t.as_str()).unwrap_or("");
 
+            // Parse timestamp on any line that carries one
+            let line_epoch = val
+                .get("created_at")
+                .or_else(|| val.get("timestamp"))
+                .and_then(|c| c.as_str())
+                .and_then(parse_iso_epoch_secs);
+
+            if let Some(ep) = line_epoch {
+                turn_last_epoch = Some(ep);
+                if turn_start_epoch.is_none() {
+                    turn_start_epoch = Some(ep);
+                }
+            }
+
             if source == "USER_EXPLICIT" || entry_type == "USER_INPUT" {
                 turn_files.clear();
                 turn_add = 0;
                 turn_del = 0;
                 turn_timestamp = None;
+                turn_start_epoch = line_epoch;
+                turn_last_epoch = line_epoch;
 
                 if let Some(content) = val.get("content").and_then(|c| c.as_str()) {
                     let clean_text = content
@@ -414,6 +519,11 @@ pub async fn load_transcript_history(
                 if let Some(created_at) = val.get("created_at").and_then(|c| c.as_str()) {
                     turn_timestamp = Some(created_at.to_string());
                 }
+
+                let turn_duration_secs = match (turn_start_epoch, turn_last_epoch) {
+                    (Some(start), Some(last)) if last >= start => Some(last - start),
+                    _ => None,
+                };
 
                 // 1. Check for thinking block and emit as collapsible thinking item
                 if let Some(thinking) = val.get("thinking").and_then(|t| t.as_str()) {
@@ -447,7 +557,7 @@ pub async fn load_transcript_history(
                         }
                     }
                     if !steps.is_empty() {
-                        append_activity_steps(&mut messages, steps);
+                        append_activity_steps(&mut messages, steps, turn_duration_secs);
                     }
                 }
 
@@ -467,6 +577,32 @@ pub async fn load_transcript_history(
                     } else {
                         (None, None, None)
                     };
+
+                    // Finalize preceding activity group title with full turn duration
+                    if let Some(last_act) = messages
+                        .iter_mut()
+                        .rev()
+                        .find(|m| m.item_type.as_deref() == Some("activity"))
+                        && let Some(ref existing) = last_act.activity_steps
+                    {
+                        last_act.text =
+                            compute_activity_group_title(existing, false, turn_duration_secs);
+                    }
+
+                    let rel_time = if let Some(ep) = turn_last_epoch {
+                        let now = crate::session::utils::current_epoch_secs();
+                        let rel = crate::session::utils::format_relative_time(ep, now);
+                        if rel.is_empty() || rel == "just now" {
+                            "just now".to_string()
+                        } else {
+                            format!("{rel} ago")
+                        }
+                    } else {
+                        turn_timestamp
+                            .clone()
+                            .unwrap_or_else(|| "just now".to_string())
+                    };
+
                     messages.push(ChatHistoryItem {
                         sender: "assistant".to_string(),
                         text: content.to_string(),
@@ -475,7 +611,7 @@ pub async fn load_transcript_history(
                         files_changed_count: fc,
                         diff_add_total: add,
                         diff_del_total: del,
-                        timestamp_str: turn_timestamp.clone(),
+                        timestamp_str: Some(rel_time),
                         ..Default::default()
                     });
                 }
@@ -526,7 +662,17 @@ pub async fn load_transcript_history(
                                     diff_del: None,
                                     exit_code: None,
                                 };
-                                append_activity_steps(&mut messages, vec![step]);
+                                let turn_duration_secs = match (turn_start_epoch, turn_last_epoch) {
+                                    (Some(start), Some(last)) if last >= start => {
+                                        Some(last - start)
+                                    }
+                                    _ => None,
+                                };
+                                append_activity_steps(
+                                    &mut messages,
+                                    vec![step],
+                                    turn_duration_secs,
+                                );
                             }
                         }
                     }
@@ -666,8 +812,13 @@ pub async fn load_transcript_history(
                     text = c_str.to_string();
                 }
 
+                let turn_duration_secs = match (turn_start_epoch, turn_last_epoch) {
+                    (Some(start), Some(last)) if last >= start => Some(last - start),
+                    _ => None,
+                };
+
                 if !claude_steps.is_empty() {
-                    append_activity_steps(&mut messages, claude_steps);
+                    append_activity_steps(&mut messages, claude_steps, turn_duration_secs);
                 }
 
                 let clean = text.trim();
@@ -681,6 +832,31 @@ pub async fn load_transcript_history(
                     } else {
                         (None, None, None)
                     };
+
+                    if let Some(last_act) = messages
+                        .iter_mut()
+                        .rev()
+                        .find(|m| m.item_type.as_deref() == Some("activity"))
+                        && let Some(ref existing) = last_act.activity_steps
+                    {
+                        last_act.text =
+                            compute_activity_group_title(existing, false, turn_duration_secs);
+                    }
+
+                    let rel_time = if let Some(ep) = turn_last_epoch {
+                        let now = crate::session::utils::current_epoch_secs();
+                        let rel = crate::session::utils::format_relative_time(ep, now);
+                        if rel.is_empty() || rel == "just now" {
+                            "just now".to_string()
+                        } else {
+                            format!("{rel} ago")
+                        }
+                    } else {
+                        turn_timestamp
+                            .clone()
+                            .unwrap_or_else(|| "just now".to_string())
+                    };
+
                     messages.push(ChatHistoryItem {
                         sender: "assistant".to_string(),
                         text: clean.to_string(),
@@ -689,7 +865,7 @@ pub async fn load_transcript_history(
                         files_changed_count: fc,
                         diff_add_total: add,
                         diff_del_total: del,
-                        timestamp_str: turn_timestamp.clone(),
+                        timestamp_str: Some(rel_time),
                         ..Default::default()
                     });
                 }
@@ -702,4 +878,66 @@ pub async fn load_transcript_history(
     }
 
     messages
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_iso_epoch_secs() {
+        let t1 = parse_iso_epoch_secs("2026-11-10T15:00:00Z");
+        assert!(t1.is_some());
+        let t2 = parse_iso_epoch_secs("2026-11-10T15:03:00Z");
+        assert!(t2.is_some());
+        assert_eq!(t2.unwrap() - t1.unwrap(), 180);
+
+        // With timezone offset +07:00
+        let t3 = parse_iso_epoch_secs("2026-11-10T22:00:00+07:00");
+        assert_eq!(t3, t1);
+
+        // Invalid
+        assert_eq!(parse_iso_epoch_secs("invalid"), None);
+    }
+
+    #[test]
+    fn test_format_duration_secs() {
+        assert_eq!(format_duration_secs(0), "1s");
+        assert_eq!(format_duration_secs(45), "45s");
+        assert_eq!(format_duration_secs(60), "1m");
+        assert_eq!(format_duration_secs(180), "3m");
+        assert_eq!(format_duration_secs(3660), "1h 1m");
+    }
+
+    #[test]
+    fn test_compute_activity_group_title() {
+        let step = ActivityStep {
+            action: "ran".to_string(),
+            verb: "Ran".to_string(),
+            icon: "terminal".to_string(),
+            target: "cargo test".to_string(),
+            detail: ">".to_string(),
+            diff_add: None,
+            diff_del: None,
+            exit_code: None,
+        };
+
+        // Running: dynamically shows Running <target>...
+        assert_eq!(
+            compute_activity_group_title(&[step.clone()], true, None),
+            "Running cargo test..."
+        );
+
+        // Completed with duration
+        assert_eq!(
+            compute_activity_group_title(&[step.clone()], false, Some(180)),
+            "Worked for 3m"
+        );
+
+        // Completed without duration (single step fallback)
+        assert_eq!(
+            compute_activity_group_title(&[step], false, None),
+            "Ran cargo test >"
+        );
+    }
 }

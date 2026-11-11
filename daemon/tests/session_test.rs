@@ -482,3 +482,29 @@ async fn test_antigravity_history_created_files_and_exit_code() {
     assert_eq!(assistant_msg.diff_add_total, Some(2));
     assert_eq!(assistant_msg.diff_del_total, Some(0));
 }
+
+#[tokio::test]
+async fn test_antigravity_history_worked_for_duration_title() {
+    let dir = tempdir().unwrap();
+    let log_path = dir.path().join("transcript.jsonl");
+
+    let sample_lines = r#"
+{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-10T15:00:00Z","content":"Perform task"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-10T15:01:00Z","tool_calls":[{"name":"read_file","args":{"Path":"foo.rs"}}]}
+{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-10T15:03:00Z","tool_calls":[{"name":"edit_file","args":{"Path":"foo.rs","Target":"old","Replacement":"new"}}]}
+{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-10T15:03:00Z","content":"Finished task"}
+"#;
+
+    tokio::fs::write(&log_path, sample_lines.trim())
+        .await
+        .unwrap();
+
+    let history = aetheris_daemon::session::load_transcript_history(&log_path, 20).await;
+    let activity_msg = history
+        .iter()
+        .find(|m| m.item_type.as_deref() == Some("activity"))
+        .expect("activity message missing");
+
+    // 15:03:00 - 15:00:00 = 180s = 3m -> "Worked for 3m"
+    assert_eq!(activity_msg.text, "Worked for 3m");
+}
