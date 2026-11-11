@@ -190,6 +190,7 @@ fn tool_call_request_with_diff_roundtrips() {
     assert_eq!(msg, deserialized);
 }
 
+
 #[test]
 fn tool_call_result_serializes_and_roundtrips() {
     use aetheris_daemon::protocol::{ServerMessage, ToolCallResultPayload};
@@ -203,4 +204,68 @@ fn tool_call_result_serializes_and_roundtrips() {
     let json = serde_json::to_string(&msg).unwrap();
     let deserialized: ServerMessage = serde_json::from_str(&json).unwrap();
     assert_eq!(msg, deserialized);
+}
+
+
+#[test]
+fn project_list_serializes_and_deserializes() {
+    use aetheris_daemon::protocol::{ProjectInfo, ProjectListPayload, SessionInfo};
+
+    let session = SessionInfo {
+        id: "dc323535-36d1-4c0b-b810-31f2270dd272".to_string(),
+        title: "Aetheris Daemon Foundation Setup".to_string(),
+        time_ago: "1m".to_string(),
+        is_active: true,
+        last_modified: 1731301000,
+    };
+    let project = ProjectInfo {
+        id: "Aetheris".to_string(),
+        name: "Aetheris".to_string(),
+        path: "/home/muzaaqi/Projects/Aetheris".to_string(),
+        sessions: vec![session],
+    };
+    let payload = ProjectListPayload {
+        platform: "antigravity".to_string(),
+        projects: vec![project],
+    };
+    let msg = ServerMessage::ProjectList(payload);
+    let json = serde_json::to_string(&msg).unwrap();
+    assert!(json.contains("Aetheris Daemon Foundation Setup"));
+    assert!(json.contains("\"type\":\"project_list\""));
+
+    let deserialized: ServerMessage = serde_json::from_str(&json).unwrap();
+    assert_eq!(msg, deserialized);
+}
+
+#[test]
+fn list_projects_and_switch_session_roundtrips() {
+    use aetheris_daemon::protocol::{
+        ClientMessage, ListProjectsPayload, ServerMessage, SessionSwitchedPayload,
+        SwitchSessionPayload,
+    };
+
+    let list_req = ClientMessage::ListProjects(ListProjectsPayload {
+        platform: "claude".to_string(),
+    });
+    let list_json = serde_json::to_string(&list_req).unwrap();
+    let deserialized_list: ClientMessage = serde_json::from_str(&list_json).unwrap();
+    assert_eq!(list_req, deserialized_list);
+
+    let switch_req = ClientMessage::SwitchSession(SwitchSessionPayload {
+        platform: "antigravity".to_string(),
+        session_id: "sess_123".to_string(),
+    });
+    let switch_json = serde_json::to_string(&switch_req).unwrap();
+    let deserialized_switch: ClientMessage = serde_json::from_str(&switch_json).unwrap();
+    assert_eq!(switch_req, deserialized_switch);
+
+    let switched_res = ServerMessage::SessionSwitched(SessionSwitchedPayload {
+        platform: "antigravity".to_string(),
+        session_id: "sess_123".to_string(),
+        title: "Test Session".to_string(),
+        workspace_path: "/path/to/ws".to_string(),
+    });
+    let switched_json = serde_json::to_string(&switched_res).unwrap();
+    let deserialized_switched: ServerMessage = serde_json::from_str(&switched_json).unwrap();
+    assert_eq!(switched_res, deserialized_switched);
 }

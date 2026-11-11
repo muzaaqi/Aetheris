@@ -160,6 +160,14 @@ pub enum ClientMessage {
     /// Request a list of all available global and workspace skills.
     #[serde(rename = "list_skills")]
     ListSkills,
+
+    /// Request a list of projects and sessions for a platform.
+    #[serde(rename = "list_projects")]
+    ListProjects(ListProjectsPayload),
+
+    /// Switch active session/chat.
+    #[serde(rename = "switch_session")]
+    SwitchSession(SwitchSessionPayload),
 }
 
 /// Payload for `send_message` requests.
@@ -221,6 +229,23 @@ pub struct SearchFilesPayload {
     pub limit: Option<usize>,
 }
 
+/// Payload for `list_projects` requests.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListProjectsPayload {
+    /// Platform backend identifier (e.g. `"antigravity"`, `"claude"`, `"direct"`).
+    pub platform: String,
+}
+
+/// Payload for `switch_session` requests.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitchSessionPayload {
+    /// Platform backend identifier.
+    pub platform: String,
+
+    /// Target conversation or session ID.
+    pub session_id: String,
+}
+
 // ============================================================================
 // Daemon -> Client Messages
 // ============================================================================
@@ -252,6 +277,75 @@ pub enum ServerMessage {
     /// Result of an executed tool call.
     #[serde(rename = "tool_call_result")]
     ToolCallResult(ToolCallResultPayload),
+
+    /// Grouped list of projects and sessions for the explorer view.
+    #[serde(rename = "project_list")]
+    ProjectList(ProjectListPayload),
+
+    /// Confirmation that active session has switched.
+    #[serde(rename = "session_switched")]
+    SessionSwitched(SessionSwitchedPayload),
+}
+
+/// Payload for `project_list` responses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectListPayload {
+    /// Active platform identifier.
+    pub platform: String,
+
+    /// Discovered projects and their sessions.
+    pub projects: Vec<ProjectInfo>,
+}
+
+/// Information about a workspace project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectInfo {
+    /// Unique identifier or slug for the project.
+    pub id: String,
+
+    /// Human-readable project display name (e.g. folder basename).
+    pub name: String,
+
+    /// Absolute root filesystem path of the project.
+    pub path: String,
+
+    /// Conversation sessions belonging to this project.
+    pub sessions: Vec<SessionInfo>,
+}
+
+/// Information about a single conversation session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    /// Unique conversation or session UUID.
+    pub id: String,
+
+    /// Session title or chapter summary.
+    pub title: String,
+
+    /// Relative human-readable timestamp (e.g. `"1m"`, `"2h"`, `"3d"`).
+    pub time_ago: String,
+
+    /// Whether this session is currently active in the HUD.
+    pub is_active: bool,
+
+    /// Unix epoch timestamp in seconds of last modification.
+    pub last_modified: i64,
+}
+
+/// Payload for `session_switched` responses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSwitchedPayload {
+    /// Platform backend identifier.
+    pub platform: String,
+
+    /// Selected session UUID.
+    pub session_id: String,
+
+    /// Session title.
+    pub title: String,
+
+    /// Project workspace path.
+    pub workspace_path: String,
 }
 
 /// Payload for `file_results` responses.

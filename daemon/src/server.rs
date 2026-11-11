@@ -245,6 +245,12 @@ async fn handle_client(
                                     }
                                 }
                             }
+                            Ok(ClientMessage::ListProjects(_)) => {
+                                tracing::debug!("ListProjects received from {peer_addr}");
+                            }
+                            Ok(ClientMessage::SwitchSession(_)) => {
+                                tracing::debug!("SwitchSession received from {peer_addr}");
+                            }
                             Err(e) => {
                                 tracing::warn!("Received invalid ClientMessage JSON from {peer_addr}: {e}");
                             }
