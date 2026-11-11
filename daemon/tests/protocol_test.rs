@@ -265,9 +265,52 @@ fn list_projects_and_switch_session_roundtrips() {
         messages: vec![aetheris_daemon::protocol::ChatHistoryItem {
             sender: "user".to_string(),
             text: "Hello".to_string(),
+            ..Default::default()
         }],
     });
     let switched_json = serde_json::to_string(&switched_res).unwrap();
     let deserialized_switched: ServerMessage = serde_json::from_str(&switched_json).unwrap();
     assert_eq!(switched_res, deserialized_switched);
+}
+
+#[test]
+fn chat_history_item_backward_compatible_deserialization() {
+    let json = r#"{"sender":"user","text":"hello"}"#;
+    let item: aetheris_daemon::protocol::ChatHistoryItem = serde_json::from_str(json).unwrap();
+    assert_eq!(item.sender, "user");
+    assert_eq!(item.text, "hello");
+    assert_eq!(item.item_type, None);
+    assert_eq!(item.tool_call_id, None);
+    assert_eq!(item.tool_name, None);
+    assert_eq!(item.tool_args, None);
+    assert_eq!(item.status, None);
+    assert_eq!(item.subagent_role, None);
+    assert_eq!(item.diff, None);
+}
+
+#[test]
+fn chat_history_item_full_serialization_roundtrip() {
+    let item = aetheris_daemon::protocol::ChatHistoryItem {
+        sender: "assistant".to_string(),
+        text: "Invoking code reviewer subagent".to_string(),
+        item_type: Some("subagent".to_string()),
+        tool_call_id: Some("call_abc123".to_string()),
+        tool_name: Some("invoke_subagent".to_string()),
+        tool_args: Some(r#"{"role":"Code Reviewer"}"#.to_string()),
+        status: Some("running".to_string()),
+        subagent_role: Some("Code Reviewer".to_string()),
+        diff: Some("--- a/foo.rs\n+++ b/foo.rs".to_string()),
+    };
+
+    let json = serde_json::to_string(&item).unwrap();
+    assert!(json.contains(r#""item_type":"subagent""#));
+    assert!(json.contains(r#""tool_call_id":"call_abc123""#));
+    assert!(json.contains(r#""tool_name":"invoke_subagent""#));
+    assert!(json.contains(r#""status":"running""#));
+    assert!(json.contains(r#""subagent_role":"Code Reviewer""#));
+    assert!(json.contains(r#""diff":"--- a/foo.rs\n+++ b/foo.rs""#));
+
+    let deserialized: aetheris_daemon::protocol::ChatHistoryItem =
+        serde_json::from_str(&json).unwrap();
+    assert_eq!(item, deserialized);
 }

@@ -50,6 +50,7 @@ pub async fn load_transcript_history(
                         messages.push(ChatHistoryItem {
                             sender: "user".to_string(),
                             text: clean_text.to_string(),
+                            ..Default::default()
                         });
                     }
                 }
@@ -68,6 +69,7 @@ pub async fn load_transcript_history(
                     messages.push(ChatHistoryItem {
                         sender: "assistant".to_string(),
                         text: text.to_string(),
+                        ..Default::default()
                     });
                 }
             } else if entry_type == "user" {
@@ -94,6 +96,7 @@ pub async fn load_transcript_history(
                         messages.push(ChatHistoryItem {
                             sender: "user".to_string(),
                             text: clean.to_string(),
+                            ..Default::default()
                         });
                     }
                 }
@@ -119,6 +122,7 @@ pub async fn load_transcript_history(
                     messages.push(ChatHistoryItem {
                         sender: "assistant".to_string(),
                         text: clean.to_string(),
+                        ..Default::default()
                     });
                 }
             }

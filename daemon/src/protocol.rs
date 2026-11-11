@@ -333,13 +333,41 @@ pub struct SessionInfo {
 }
 
 /// A historical chat message exchanged during a session.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ChatHistoryItem {
     /// Message sender: `"user"` or `"assistant"`.
     pub sender: String,
 
     /// Plaintext message contents.
     pub text: String,
+
+    /// Item classification: `"chat"`, `"tool"`, `"subagent"`, or `"diff"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_type: Option<String>,
+
+    /// Identifier of the associated tool call, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+
+    /// Name of the invoked tool (e.g. `"read_file"`, `"write_file"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+
+    /// Stringified or JSON arguments passed to the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_args: Option<String>,
+
+    /// Execution or lifecycle status (e.g. `"running"`, `"completed"`, `"failed"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+
+    /// Role description for subagent invocations (e.g. `"Codebase Researcher"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_role: Option<String>,
+
+    /// Unified diff snippet for file edits or mutations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
 }
 
 /// Payload for `session_switched` responses.
