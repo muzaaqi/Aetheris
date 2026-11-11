@@ -10,14 +10,15 @@ StyledRect {
     property string toolCallId: ""
     property string toolName: ""
     property string toolArgs: ""
-    property bool requiresApproval: true
-    property string status: "pending"
+    property bool requiresApproval: false
+    property string status: "completed"
     property string diffText: ""
     property bool actionTaken: false
 
     signal approvalDecided(string toolCallId, bool approved)
 
     readonly property bool isPending: root.status === "pending" && root.requiresApproval && !root.actionTaken
+    visible: root.toolName.length > 0
 
     implicitWidth: 420
     implicitHeight: mainCol.implicitHeight + Tokens.padding.medium * 2

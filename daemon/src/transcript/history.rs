@@ -55,10 +55,7 @@ pub async fn load_transcript_history(
                         });
                     }
                 }
-            } else if source == "MODEL"
-                || entry_type == "PLANNER_RESPONSE"
-                || entry_type == "MODEL_RESPONSE"
-            {
+            } else if entry_type == "PLANNER_RESPONSE" || entry_type == "MODEL_RESPONSE" {
                 let content = val
                     .get("content")
                     .and_then(|c| c.as_str())
@@ -88,7 +85,7 @@ pub async fn load_transcript_history(
 
                         if name == "invoke_subagent" {
                             let role = tool_call.get("args").and_then(|a| {
-                                if let Some(obj) = a.as_object() {
+                                let raw = if let Some(obj) = a.as_object() {
                                     obj.get("Role")
                                         .or_else(|| obj.get("role"))
                                         .and_then(|r| r.as_str())
@@ -104,7 +101,14 @@ pub async fn load_transcript_history(
                                     )
                                 } else {
                                     None
-                                }
+                                };
+                                raw.map(|s| {
+                                    s.trim_matches('"')
+                                        .trim_matches('\\')
+                                        .trim_matches('"')
+                                        .trim()
+                                        .to_string()
+                                })
                             });
 
                             messages.push(ChatHistoryItem {

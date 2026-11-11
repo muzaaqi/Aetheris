@@ -12,13 +12,9 @@ pub fn parse_transcript_line(line: &str) -> Option<(String, bool)> {
     }
 
     let val: serde_json::Value = serde_json::from_str(trimmed).ok()?;
-    let source = val.get("source").and_then(|s| s.as_str());
     let entry_type = val.get("type").and_then(|t| t.as_str());
 
-    if source == Some("MODEL")
-        || entry_type == Some("PLANNER_RESPONSE")
-        || entry_type == Some("MODEL_RESPONSE")
-    {
+    if entry_type == Some("PLANNER_RESPONSE") || entry_type == Some("MODEL_RESPONSE") {
         let content = val.get("content").and_then(|c| c.as_str()).unwrap_or("");
         if content.is_empty() {
             return None;

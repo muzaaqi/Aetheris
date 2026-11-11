@@ -167,13 +167,13 @@ Item {
                     property string toolCallId: typeof model !== "undefined" && typeof model.toolCallId !== "undefined" ? model.toolCallId : ""
                     property string toolName: typeof model !== "undefined" && typeof model.toolName !== "undefined" ? model.toolName : ""
                     property string toolArgs: typeof model !== "undefined" && typeof model.toolArgs !== "undefined" ? model.toolArgs : ""
-                    property bool requiresApproval: typeof model !== "undefined" && typeof model.requiresApproval !== "undefined" ? model.requiresApproval : true
-                    property string status: typeof model !== "undefined" && typeof model.status !== "undefined" ? model.status : "pending"
+                    property bool requiresApproval: typeof model !== "undefined" && typeof model.requiresApproval !== "undefined" ? model.requiresApproval : false
+                    property string status: typeof model !== "undefined" && typeof model.status !== "undefined" ? model.status : "completed"
                     property string subagentRole: typeof model !== "undefined" && typeof model.subagentRole !== "undefined" ? model.subagentRole : ""
                     property string diff: typeof model !== "undefined" && typeof model.diff !== "undefined" ? model.diff : ""
 
                     readonly property bool isSubagent: sender === "subagent" || itemType === "subagent"
-                    readonly property bool isTool: sender === "tool" || itemType === "tool"
+                    readonly property bool isTool: (sender === "tool" || itemType === "tool") && toolName.length > 0
                     readonly property bool isTask: sender === "task" || itemType === "task"
                     readonly property bool isUser: sender === "user"
 
