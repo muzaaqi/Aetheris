@@ -20,8 +20,17 @@ PanelWindow {
     property string currentWorkspacePath: ""
     property string currentGitBranch: ""
     property int skillsCount: 0
+    property bool isSidebarOpen: false
+    property var projectList: []
+    property string activeSessionId: ""
 
-    implicitWidth: 480
+    implicitWidth: root.isSidebarOpen ? 760 : 480
+    Behavior on implicitWidth {
+        NumberAnimation {
+            duration: 180
+            easing.type: Easing.OutCubic
+        }
+    }
     implicitHeight: 640
     color: "transparent"
 
@@ -88,6 +97,7 @@ PanelWindow {
                 root.isThinking = false;
             } else if (ws.status === WebSocket.Open) {
                 root.dispatchConfigUpdate(chatView.currentMode, "off", chatView.currentPlatform);
+                root.requestProjectList(chatView.currentPlatform);
             }
         }
 
@@ -141,6 +151,21 @@ PanelWindow {
                     root.skillsCount = data.payload.skills_count || 0;
                 } else if (data.type === "file_results") {
                     chatView.fileMatches = data.payload.matches || [];
+                } else if (data.type === "project_list") {
+                    root.projectList = data.payload.projects || [];
+                } else if (data.type === "session_switched") {
+                    root.activeSessionId = data.payload.session_id || "";
+                    chatModel.clear();
+                    chatModel.append({
+                        sender: "assistant",
+                        text: "Switched to session: " + (data.payload.title || data.payload.session_id),
+                        toolCallId: "",
+                        toolName: "",
+                        toolArgs: "",
+                        requiresApproval: false,
+                        status: "completed",
+                        diff: ""
+                    });
                 }
             } catch (e) {
                 console.warn("Failed to parse Aetheris message:", e);
@@ -206,6 +231,29 @@ PanelWindow {
                     platform: platform || chatView.currentPlatform,
                     mode: mode || chatView.currentMode,
                     thinking: thinking || "off"
+                }
+            }));
+        }
+    }
+
+    function requestProjectList(platform) {
+        if (ws.status === WebSocket.Open) {
+            ws.sendTextMessage(JSON.stringify({
+                type: "list_projects",
+                payload: {
+                    platform: platform || chatView.currentPlatform
+                }
+            }));
+        }
+    }
+
+    function switchSession(platform, sessionId) {
+        if (ws.status === WebSocket.Open) {
+            ws.sendTextMessage(JSON.stringify({
+                type: "switch_session",
+                payload: {
+                    platform: platform || chatView.currentPlatform,
+                    session_id: sessionId
                 }
             }));
         }
@@ -298,6 +346,30 @@ PanelWindow {
                             text: "Aetheris HUD"
                             font: Tokens.font.title.small
                             color: Colours.palette.m3onSurface
+                        }
+
+                        // Project Explorer sidebar toggle button
+                        StyledRect {
+                            implicitWidth: 28
+                            implicitHeight: 28
+                            radius: Tokens.rounding.full
+                            color: root.isSidebarOpen ? Colours.palette.m3surfaceContainerHighest : "transparent"
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "Toggle Project Explorer"
+
+                            MaterialIcon {
+                                anchors.centerIn: parent
+                                text: root.isSidebarOpen ? "dock_to_right" : "view_sidebar"
+                                color: root.isSidebarOpen ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
+                                fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
+                            }
+
+                            StateLayer {
+                                anchors.fill: parent
+                                radius: Tokens.rounding.full
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.isSidebarOpen = !root.isSidebarOpen
+                            }
                         }
 
                         Item {
@@ -436,64 +508,109 @@ PanelWindow {
                 }
             }
 
-            // Chat View
-            ChatView {
-                id: chatView
-
-                messageModel: chatModel
-                isConnected: root.wsConnected
-
+            // Body Row: Collapsible ProjectExplorer + Main ChatView
+            RowLayout {
+                spacing: Tokens.spacing.small
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
-                onModeSelected: function(mode) {
-                    root.dispatchConfigUpdate(mode, "off", chatView.currentPlatform);
+                // Left Collapsible Sidebar: Project & Session Explorer
+                ProjectExplorer {
+                    id: projectExplorer
+
+                    visible: root.isSidebarOpen
+                    projects: root.projectList
+                    activeSessionId: root.activeSessionId
+                    currentPlatform: chatView.currentPlatform
+                    Layout.preferredWidth: 260
+                    Layout.fillHeight: true
+
+                    onPlatformChanged: function(plat) {
+                        chatView.currentPlatform = plat;
+                        root.dispatchConfigUpdate(chatView.currentMode, "off", plat);
+                        root.requestProjectList(plat);
+                    }
+
+                    onSessionSelected: function(plat, projId, sessId) {
+                        root.switchSession(plat, sessId);
+                    }
+
+                    onNewSessionRequested: function() {
+                        root.activeSessionId = "";
+                        chatModel.clear();
+                        chatModel.append({
+                            sender: "assistant",
+                            text: "Started new conversation. How can I assist you?",
+                            toolCallId: "",
+                            toolName: "",
+                            toolArgs: "",
+                            requiresApproval: false,
+                            status: "completed",
+                            diff: ""
+                        });
+                    }
                 }
 
-                onPlatformSelected: function(plat) {
-                    root.dispatchConfigUpdate(chatView.currentMode, "off", plat);
-                }
+                // Chat View
+                ChatView {
+                    id: chatView
 
-                onFilesRequested: function() {
-                    filePickerProc.running = true;
-                }
+                    messageModel: chatModel
+                    isConnected: root.wsConnected
 
-                onFolderRequested: function() {
-                    folderPickerProc.running = true;
-                }
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
 
-                onSendRequested: function(text, attachments) {
-                    root.dispatchPrompt(text, attachments);
-                }
+                    onModeSelected: function(mode) {
+                        root.dispatchConfigUpdate(mode, "off", chatView.currentPlatform);
+                    }
 
-                onToolApprovalRequested: function(toolCallId, approved) {
-                    for (let i = 0; i < chatModel.count; i++) {
-                        const item = chatModel.get(i);
-                        if (item.toolCallId === toolCallId) {
-                            chatModel.setProperty(i, "status", approved ? "approved" : "rejected");
-                            break;
+                    onPlatformSelected: function(plat) {
+                        root.dispatchConfigUpdate(chatView.currentMode, "off", plat);
+                        root.requestProjectList(plat);
+                    }
+
+                    onFilesRequested: function() {
+                        filePickerProc.running = true;
+                    }
+
+                    onFolderRequested: function() {
+                        folderPickerProc.running = true;
+                    }
+
+                    onSendRequested: function(text, attachments) {
+                        root.dispatchPrompt(text, attachments);
+                    }
+
+                    onToolApprovalRequested: function(toolCallId, approved) {
+                        for (let i = 0; i < chatModel.count; i++) {
+                            const item = chatModel.get(i);
+                            if (item.toolCallId === toolCallId) {
+                                chatModel.setProperty(i, "status", approved ? "approved" : "rejected");
+                                break;
+                            }
+                        }
+                        if (ws.status === WebSocket.Open) {
+                            ws.sendTextMessage(JSON.stringify({
+                                type: "tool_approval",
+                                payload: {
+                                    tool_call_id: toolCallId,
+                                    approved: approved
+                                }
+                            }));
                         }
                     }
-                    if (ws.status === WebSocket.Open) {
-                        ws.sendTextMessage(JSON.stringify({
-                            type: "tool_approval",
-                            payload: {
-                                tool_call_id: toolCallId,
-                                approved: approved
-                            }
-                        }));
-                    }
-                }
 
-                onFileSearchRequested: function(query) {
-                    if (ws.status === WebSocket.Open) {
-                        ws.sendTextMessage(JSON.stringify({
-                            type: "search_files",
-                            payload: {
-                                query: query,
-                                limit: 8
-                            }
-                        }));
+                    onFileSearchRequested: function(query) {
+                        if (ws.status === WebSocket.Open) {
+                            ws.sendTextMessage(JSON.stringify({
+                                type: "search_files",
+                                payload: {
+                                    query: query,
+                                    limit: 8
+                                }
+                            }));
+                        }
                     }
                 }
             }
