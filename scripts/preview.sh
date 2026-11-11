@@ -79,4 +79,23 @@ echo "👉 Click the floating status pill at the top-center of your screen to to
 echo "🛑 Press Ctrl+C in this terminal to close the preview."
 echo ""
 
+# Auto-start daemon if not already listening on port 21420
+DAEMON_PID=""
+if ! ss -tulpn 2>/dev/null | grep -q ":21420"; then
+    if [ -f "$PROJECT_DIR/daemon/target/debug/aetheris-daemon" ]; then
+        echo "🚀 Starting local aetheris-daemon for preview..."
+        "$PROJECT_DIR/daemon/target/debug/aetheris-daemon" &
+        DAEMON_PID=$!
+        sleep 0.5
+    fi
+fi
+
+cleanup() {
+    if [ -n "$DAEMON_PID" ]; then
+        kill "$DAEMON_PID" 2>/dev/null || true
+        wait "$DAEMON_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT INT TERM HUP
+
 quickshell -p "$PREVIEW_DIR"
