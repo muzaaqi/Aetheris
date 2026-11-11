@@ -508,3 +508,32 @@ async fn test_antigravity_history_worked_for_duration_title() {
     // 15:03:00 - 15:00:00 = 180s = 3m -> "Worked for 3m"
     assert_eq!(activity_msg.text, "Worked for 3m");
 }
+
+#[tokio::test]
+async fn test_real_transcript_yields_clean_turn_structure() {
+    let log_path = std::path::PathBuf::from(
+        "/home/muzaaqi/.gemini/antigravity/brain/dc323535-36d1-4c0b-b810-31f2270dd272/.system_generated/logs/transcript.jsonl",
+    );
+    if !log_path.exists() {
+        return;
+    }
+
+    let history = aetheris_daemon::session::load_transcript_history(&log_path, 50).await;
+    println!("Total loaded history items: {}", history.len());
+    assert!(!history.is_empty());
+
+    for i in 1..history.len() {
+        let prev = &history[i - 1];
+        let curr = &history[i];
+        assert!(
+            !(prev.item_type.as_deref() == Some("activity")
+                && curr.item_type.as_deref() == Some("activity")),
+            "Found consecutive activity items at index {i}"
+        );
+        assert!(
+            !(prev.item_type.as_deref() == Some("thinking")
+                && curr.item_type.as_deref() == Some("thinking")),
+            "Found consecutive thinking items at index {i}"
+        );
+    }
+}

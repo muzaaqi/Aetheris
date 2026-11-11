@@ -411,34 +411,69 @@ pub fn compute_activity_group_title(
     }
 }
 
-/// Appends activity steps to an existing activity group or creates a new one.
-fn append_activity_steps(
-    messages: &mut Vec<ChatHistoryItem>,
+struct TurnAccumulator {
     steps: Vec<ActivityStep>,
-    duration_secs: Option<i64>,
-) {
-    if steps.is_empty() {
-        return;
+    thinking: Option<String>,
+    files: std::collections::HashSet<String>,
+    add: i32,
+    del: i32,
+    timestamp_str: Option<String>,
+    start_epoch: Option<i64>,
+    last_epoch: Option<i64>,
+}
+
+impl TurnAccumulator {
+    fn new(start_epoch: Option<i64>) -> Self {
+        Self {
+            steps: Vec::new(),
+            thinking: None,
+            files: std::collections::HashSet::new(),
+            add: 0,
+            del: 0,
+            timestamp_str: None,
+            start_epoch,
+            last_epoch: start_epoch,
+        }
     }
 
-    if let Some(last) = messages.last_mut()
-        && last.item_type.as_deref() == Some("activity")
-        && let Some(ref mut existing_steps) = last.activity_steps
-    {
-        existing_steps.extend(steps);
-        last.text = compute_activity_group_title(existing_steps, false, duration_secs);
-        return;
-    }
+    fn flush(&mut self, messages: &mut Vec<ChatHistoryItem>, is_active: bool) {
+        if let Some(thinking) = self.thinking.take() {
+            let clean = thinking.trim();
+            if !clean.is_empty() {
+                messages.push(ChatHistoryItem {
+                    sender: "thinking".to_string(),
+                    text: clean.to_string(),
+                    item_type: Some("thinking".to_string()),
+                    status: Some(if is_active {
+                        "running".to_string()
+                    } else {
+                        "completed".to_string()
+                    }),
+                    ..Default::default()
+                });
+            }
+        }
 
-    let title = compute_activity_group_title(&steps, false, duration_secs);
-    messages.push(ChatHistoryItem {
-        sender: "activity".to_string(),
-        text: title,
-        item_type: Some("activity".to_string()),
-        status: Some("completed".to_string()),
-        activity_steps: Some(steps),
-        ..Default::default()
-    });
+        if !self.steps.is_empty() {
+            let duration_secs = match (self.start_epoch, self.last_epoch) {
+                (Some(start), Some(last)) if last >= start => Some(last - start),
+                _ => None,
+            };
+            let title = compute_activity_group_title(&self.steps, is_active, duration_secs);
+            messages.push(ChatHistoryItem {
+                sender: "activity".to_string(),
+                text: title,
+                item_type: Some("activity".to_string()),
+                status: Some(if is_active {
+                    "running".to_string()
+                } else {
+                    "completed".to_string()
+                }),
+                activity_steps: Some(std::mem::take(&mut self.steps)),
+                ..Default::default()
+            });
+        }
+    }
 }
 
 /// Reads historical user and assistant messages from a transcript file (`transcript.jsonl`).
@@ -461,12 +496,7 @@ pub async fn load_transcript_history(
     let reader = tokio::io::BufReader::new(file);
     let mut lines = reader.lines();
     let mut messages = Vec::new();
-    let mut turn_files = std::collections::HashSet::new();
-    let mut turn_add = 0;
-    let mut turn_del = 0;
-    let mut turn_timestamp: Option<String> = None;
-    let mut turn_start_epoch: Option<i64> = None;
-    let mut turn_last_epoch: Option<i64> = None;
+    let mut turn = TurnAccumulator::new(None);
 
     while let Ok(Some(line)) = lines.next_line().await {
         let trimmed = line.trim();
@@ -486,19 +516,15 @@ pub async fn load_transcript_history(
                 .and_then(parse_iso_epoch_secs);
 
             if let Some(ep) = line_epoch {
-                turn_last_epoch = Some(ep);
-                if turn_start_epoch.is_none() {
-                    turn_start_epoch = Some(ep);
+                turn.last_epoch = Some(ep);
+                if turn.start_epoch.is_none() {
+                    turn.start_epoch = Some(ep);
                 }
             }
 
             if source == "USER_EXPLICIT" || entry_type == "USER_INPUT" {
-                turn_files.clear();
-                turn_add = 0;
-                turn_del = 0;
-                turn_timestamp = None;
-                turn_start_epoch = line_epoch;
-                turn_last_epoch = line_epoch;
+                turn.flush(&mut messages, false);
+                turn = TurnAccumulator::new(line_epoch);
 
                 if let Some(content) = val.get("content").and_then(|c| c.as_str()) {
                     let clean_text = content
@@ -517,47 +543,32 @@ pub async fn load_transcript_history(
                 }
             } else if entry_type == "PLANNER_RESPONSE" || entry_type == "MODEL_RESPONSE" {
                 if let Some(created_at) = val.get("created_at").and_then(|c| c.as_str()) {
-                    turn_timestamp = Some(created_at.to_string());
+                    turn.timestamp_str = Some(created_at.to_string());
                 }
 
-                let turn_duration_secs = match (turn_start_epoch, turn_last_epoch) {
-                    (Some(start), Some(last)) if last >= start => Some(last - start),
-                    _ => None,
-                };
-
-                // 1. Check for thinking block and emit as collapsible thinking item
+                // 1. Check for thinking block and record into turn accumulator
                 if let Some(thinking) = val.get("thinking").and_then(|t| t.as_str()) {
                     let clean_thinking = thinking.trim();
                     if !clean_thinking.is_empty() {
-                        messages.push(ChatHistoryItem {
-                            sender: "thinking".to_string(),
-                            text: clean_thinking.to_string(),
-                            item_type: Some("thinking".to_string()),
-                            status: Some("completed".to_string()),
-                            ..Default::default()
-                        });
+                        turn.thinking = Some(clean_thinking.to_string());
                     }
                 }
 
-                // 2. Process tool calls into aggregated activity steps
+                // 2. Process tool calls into aggregated activity steps for this turn
                 if let Some(tool_calls) = val.get("tool_calls").and_then(|tc| tc.as_array()) {
-                    let mut steps = Vec::new();
                     for tool_call in tool_calls {
                         if let Some(step) = parse_tool_call_to_activity_step(tool_call) {
                             if step.action == "edited" || step.action == "created" {
-                                turn_files.insert(step.target.clone());
+                                turn.files.insert(step.target.clone());
                                 if let Some(add) = step.diff_add {
-                                    turn_add += add;
+                                    turn.add += add;
                                 }
                                 if let Some(del) = step.diff_del {
-                                    turn_del += del;
+                                    turn.del += del;
                                 }
                             }
-                            steps.push(step);
+                            turn.steps.push(step);
                         }
-                    }
-                    if !steps.is_empty() {
-                        append_activity_steps(&mut messages, steps, turn_duration_secs);
                     }
                 }
 
@@ -568,28 +579,19 @@ pub async fn load_transcript_history(
                     .unwrap_or("")
                     .trim();
                 if !content.is_empty() {
-                    let (fc, add, del) = if !turn_files.is_empty() {
+                    turn.flush(&mut messages, false);
+
+                    let (fc, add, del) = if !turn.files.is_empty() {
                         (
-                            Some(turn_files.len() as i32),
-                            Some(turn_add),
-                            Some(turn_del),
+                            Some(turn.files.len() as i32),
+                            Some(turn.add),
+                            Some(turn.del),
                         )
                     } else {
                         (None, None, None)
                     };
 
-                    // Finalize preceding activity group title with full turn duration
-                    if let Some(last_act) = messages
-                        .iter_mut()
-                        .rev()
-                        .find(|m| m.item_type.as_deref() == Some("activity"))
-                        && let Some(ref existing) = last_act.activity_steps
-                    {
-                        last_act.text =
-                            compute_activity_group_title(existing, false, turn_duration_secs);
-                    }
-
-                    let rel_time = if let Some(ep) = turn_last_epoch {
+                    let rel_time = if let Some(ep) = turn.last_epoch {
                         let now = crate::session::utils::current_epoch_secs();
                         let rel = crate::session::utils::format_relative_time(ep, now);
                         if rel.is_empty() || rel == "just now" {
@@ -598,7 +600,7 @@ pub async fn load_transcript_history(
                             format!("{rel} ago")
                         }
                     } else {
-                        turn_timestamp
+                        turn.timestamp_str
                             .clone()
                             .unwrap_or_else(|| "just now".to_string())
                     };
@@ -614,6 +616,9 @@ pub async fn load_transcript_history(
                         timestamp_str: Some(rel_time),
                         ..Default::default()
                     });
+                    turn.files.clear();
+                    turn.add = 0;
+                    turn.del = 0;
                 }
             } else if entry_type == "GENERIC"
                 || source == "SYSTEM"
@@ -628,16 +633,23 @@ pub async fn load_transcript_history(
                             .unwrap_or("");
                         if let Ok(code) = num_str.parse::<i32>()
                             && code != 0
-                            && let Some(last_msg) = messages
+                        {
+                            if let Some(last_step) =
+                                turn.steps.iter_mut().rev().find(|s| s.action == "ran")
+                            {
+                                last_step.exit_code = Some(code);
+                                last_step.detail = format!("· Exited with code {code} >");
+                            } else if let Some(last_msg) = messages
                                 .iter_mut()
                                 .rev()
                                 .find(|m| m.item_type.as_deref() == Some("activity"))
-                            && let Some(ref mut steps) = last_msg.activity_steps
-                            && let Some(last_step) =
-                                steps.iter_mut().rev().find(|s| s.action == "ran")
-                        {
-                            last_step.exit_code = Some(code);
-                            last_step.detail = format!("· Exited with code {code} >");
+                                && let Some(ref mut steps) = last_msg.activity_steps
+                                && let Some(last_step) =
+                                    steps.iter_mut().rev().find(|s| s.action == "ran")
+                            {
+                                last_step.exit_code = Some(code);
+                                last_step.detail = format!("· Exited with code {code} >");
+                            }
                         }
                     }
 
@@ -662,22 +674,15 @@ pub async fn load_transcript_history(
                                     diff_del: None,
                                     exit_code: None,
                                 };
-                                let turn_duration_secs = match (turn_start_epoch, turn_last_epoch) {
-                                    (Some(start), Some(last)) if last >= start => {
-                                        Some(last - start)
-                                    }
-                                    _ => None,
-                                };
-                                append_activity_steps(
-                                    &mut messages,
-                                    vec![step],
-                                    turn_duration_secs,
-                                );
+                                turn.steps.push(step);
                             }
                         }
                     }
                 }
             } else if entry_type == "user" {
+                turn.flush(&mut messages, false);
+                turn = TurnAccumulator::new(line_epoch);
+
                 if let Some(msg) = val.get("message") {
                     let mut text = String::new();
                     if let Some(c_str) = msg.get("content").and_then(|c| c.as_str()) {
@@ -698,10 +703,6 @@ pub async fn load_transcript_history(
                         && !clean.starts_with("<local-command")
                         && !clean.starts_with("<command-name")
                     {
-                        turn_files.clear();
-                        turn_add = 0;
-                        turn_del = 0;
-                        turn_timestamp = None;
                         messages.push(ChatHistoryItem {
                             sender: "user".to_string(),
                             text: clean.to_string(),
@@ -714,10 +715,9 @@ pub async fn load_transcript_history(
                 && let Some(msg) = val.get("message")
             {
                 if let Some(created_at) = val.get("timestamp").and_then(|c| c.as_str()) {
-                    turn_timestamp = Some(created_at.to_string());
+                    turn.timestamp_str = Some(created_at.to_string());
                 }
                 let mut text = String::new();
-                let mut claude_steps = Vec::new();
 
                 if let Some(c_arr) = msg.get("content").and_then(|c| c.as_array()) {
                     let mut parts = Vec::new();
@@ -736,7 +736,7 @@ pub async fn load_transcript_history(
                                         .and_then(|i| i.get("command"))
                                         .and_then(|c| c.as_str())
                                         .unwrap_or("command");
-                                    claude_steps.push(ActivityStep {
+                                    turn.steps.push(ActivityStep {
                                         action: "ran".to_string(),
                                         verb: "Ran".to_string(),
                                         icon: "terminal".to_string(),
@@ -754,8 +754,8 @@ pub async fn load_transcript_history(
                                         .unwrap_or("file");
                                     let fname =
                                         path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(path);
-                                    turn_files.insert(fname.to_string());
-                                    claude_steps.push(ActivityStep {
+                                    turn.files.insert(fname.to_string());
+                                    turn.steps.push(ActivityStep {
                                         action: "created".to_string(),
                                         verb: "Created".to_string(),
                                         icon: detect_file_icon(fname).to_string(),
@@ -773,8 +773,8 @@ pub async fn load_transcript_history(
                                         .unwrap_or("file");
                                     let fname =
                                         path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(path);
-                                    turn_files.insert(fname.to_string());
-                                    claude_steps.push(ActivityStep {
+                                    turn.files.insert(fname.to_string());
+                                    turn.steps.push(ActivityStep {
                                         action: "edited".to_string(),
                                         verb: "Edited".to_string(),
                                         icon: detect_file_icon(fname).to_string(),
@@ -792,7 +792,7 @@ pub async fn load_transcript_history(
                                         .unwrap_or("file");
                                     let fname =
                                         path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(path);
-                                    claude_steps.push(ActivityStep {
+                                    turn.steps.push(ActivityStep {
                                         action: "analyzed".to_string(),
                                         verb: "Analyzed".to_string(),
                                         icon: detect_file_icon(fname).to_string(),
@@ -812,38 +812,21 @@ pub async fn load_transcript_history(
                     text = c_str.to_string();
                 }
 
-                let turn_duration_secs = match (turn_start_epoch, turn_last_epoch) {
-                    (Some(start), Some(last)) if last >= start => Some(last - start),
-                    _ => None,
-                };
-
-                if !claude_steps.is_empty() {
-                    append_activity_steps(&mut messages, claude_steps, turn_duration_secs);
-                }
-
                 let clean = text.trim();
                 if !clean.is_empty() {
-                    let (fc, add, del) = if !turn_files.is_empty() {
+                    turn.flush(&mut messages, false);
+
+                    let (fc, add, del) = if !turn.files.is_empty() {
                         (
-                            Some(turn_files.len() as i32),
-                            Some(turn_add),
-                            Some(turn_del),
+                            Some(turn.files.len() as i32),
+                            Some(turn.add),
+                            Some(turn.del),
                         )
                     } else {
                         (None, None, None)
                     };
 
-                    if let Some(last_act) = messages
-                        .iter_mut()
-                        .rev()
-                        .find(|m| m.item_type.as_deref() == Some("activity"))
-                        && let Some(ref existing) = last_act.activity_steps
-                    {
-                        last_act.text =
-                            compute_activity_group_title(existing, false, turn_duration_secs);
-                    }
-
-                    let rel_time = if let Some(ep) = turn_last_epoch {
+                    let rel_time = if let Some(ep) = turn.last_epoch {
                         let now = crate::session::utils::current_epoch_secs();
                         let rel = crate::session::utils::format_relative_time(ep, now);
                         if rel.is_empty() || rel == "just now" {
@@ -852,7 +835,7 @@ pub async fn load_transcript_history(
                             format!("{rel} ago")
                         }
                     } else {
-                        turn_timestamp
+                        turn.timestamp_str
                             .clone()
                             .unwrap_or_else(|| "just now".to_string())
                     };
@@ -868,10 +851,16 @@ pub async fn load_transcript_history(
                         timestamp_str: Some(rel_time),
                         ..Default::default()
                     });
+                    turn.files.clear();
+                    turn.add = 0;
+                    turn.del = 0;
                 }
             }
         }
     }
+
+    // Flush any pending trailing turn (if active/running at EOF)
+    turn.flush(&mut messages, true);
 
     if messages.len() > max_messages {
         messages = messages.split_off(messages.len() - max_messages);
