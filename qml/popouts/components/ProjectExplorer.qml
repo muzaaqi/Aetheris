@@ -4,7 +4,7 @@ import Caelestia.Config
 import qs.components
 import qs.services
 
-StyledRect {
+Item {
     id: root
 
     property var projects: []
@@ -59,10 +59,23 @@ StyledRect {
         root.collapsedProjects = copy;
     }
 
-    color: Colours.palette.m3surfaceContainer
-    radius: Tokens.rounding.large
-    border.color: Colours.palette.m3outlineVariant
-    border.width: 1
+    function platformLabel(plat) {
+        if (plat === "claude") return "Claude Code";
+        if (plat === "direct") return "Direct LLM";
+        return "Antigravity";
+    }
+
+    function platformIcon(plat) {
+        if (plat === "claude") return "terminal";
+        if (plat === "direct") return "api";
+        return "smart_toy";
+    }
+
+    // Flush sidebar background
+    StyledRect {
+        anchors.fill: parent
+        color: Colours.palette.m3surfaceContainerLow
+    }
 
     ColumnLayout {
         spacing: Tokens.spacing.small
@@ -71,66 +84,48 @@ StyledRect {
             margins: Tokens.padding.medium
         }
 
-        // Platform Selector Bar
+        // Platform Selector Dropdown Button
         StyledRect {
-            implicitHeight: 32
+            id: platformBtn
+
+            implicitHeight: 34
             radius: Tokens.rounding.medium
-            color: Colours.palette.m3surfaceContainerHigh
+            color: platformPopup.isOpen ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3surfaceContainer
+            border.color: Colours.palette.m3outlineVariant
+            border.width: 1
             Layout.fillWidth: true
 
             RowLayout {
-                spacing: 2
                 anchors.fill: parent
+                anchors.leftMargin: Tokens.padding.small
+                anchors.rightMargin: Tokens.padding.small
+                spacing: Tokens.spacing.small
 
-                Repeater {
-                    id: platformRepeater
-
-                    model: [
-                        { id: "antigravity", label: "Antigravity", icon: "smart_toy" },
-                        { id: "claude", label: "Claude", icon: "terminal" },
-                        { id: "direct", label: "Direct", icon: "api" }
-                    ]
-
-                    delegate: StyledRect {
-                        id: platTab
-
-                        required property var modelData
-                        readonly property bool isSelected: root.currentPlatform === modelData.id
-
-                        radius: Tokens.rounding.medium
-                        color: isSelected ? Colours.palette.m3primaryContainer : "transparent"
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-
-                        RowLayout {
-                            spacing: Tokens.spacing.extraSmall
-                            anchors.centerIn: parent
-
-                            MaterialIcon {
-                                text: platTab.modelData.icon
-                                color: platTab.isSelected ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3onSurfaceVariant
-                                fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
-                            }
-
-                            StyledText {
-                                text: platTab.modelData.label
-                                font: Tokens.font.label.small
-                                color: platTab.isSelected ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3onSurfaceVariant
-                            }
-                        }
-
-                        StateLayer {
-                            anchors.fill: parent
-                            radius: Tokens.rounding.medium
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (root.currentPlatform !== platTab.modelData.id) {
-                                    root.platformChanged(platTab.modelData.id);
-                                }
-                            }
-                        }
-                    }
+                MaterialIcon {
+                    text: root.platformIcon(root.currentPlatform)
+                    color: Colours.palette.m3primary
+                    fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
                 }
+
+                StyledText {
+                    text: root.platformLabel(root.currentPlatform)
+                    font: Tokens.font.label.large
+                    color: Colours.palette.m3onSurface
+                    Layout.fillWidth: true
+                }
+
+                MaterialIcon {
+                    text: platformPopup.isOpen ? "arrow_drop_up" : "arrow_drop_down"
+                    color: Colours.palette.m3onSurfaceVariant
+                    fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
+                }
+            }
+
+            StateLayer {
+                anchors.fill: parent
+                radius: Tokens.rounding.medium
+                cursorShape: Qt.PointingHandCursor
+                onClicked: platformPopup.isOpen = !platformPopup.isOpen
             }
         }
 
@@ -374,6 +369,123 @@ StyledRect {
                                         root.sessionSelected(root.currentPlatform, projectDelegate.modelData.id, sessionItem.modelData.id);
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Empty State Placeholder
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: root.filteredProjects.length === 0
+
+            ColumnLayout {
+                anchors.centerIn: parent
+                spacing: Tokens.spacing.small
+
+                MaterialIcon {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "folder_open"
+                    color: Colours.palette.m3outline
+                    fontStyle: Tokens.font.icon.builders.large.weight(Font.Normal).build()
+                }
+
+                StyledText {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: root.filterText ? "No matching projects" : "No projects found"
+                    font: Tokens.font.body.small
+                    color: Colours.palette.m3outline
+                }
+            }
+        }
+    }
+
+    // Platform Dropdown Menu Popup (floating overlay)
+    StyledRect {
+        id: platformPopup
+
+        property bool isOpen: false
+
+        visible: isOpen
+        radius: Tokens.rounding.medium
+        color: Colours.palette.m3surfaceContainerHigh
+        border.color: Colours.palette.m3outlineVariant
+        border.width: 1
+        z: 100
+
+        anchors {
+            left: parent.left
+            right: parent.right
+            top: parent.top
+            leftMargin: Tokens.padding.medium
+            rightMargin: Tokens.padding.medium
+            topMargin: Tokens.padding.medium + 38
+        }
+        implicitHeight: platCol.implicitHeight + Tokens.padding.extraSmall * 2
+
+        ColumnLayout {
+            id: platCol
+
+            spacing: 2
+            anchors.fill: parent
+            anchors.margins: Tokens.padding.extraSmall
+
+            Repeater {
+                model: [
+                    { id: "antigravity", label: "Antigravity", icon: "smart_toy" },
+                    { id: "claude", label: "Claude Code", icon: "terminal" },
+                    { id: "direct", label: "Direct LLM", icon: "api" }
+                ]
+
+                delegate: StyledRect {
+                    id: platChoice
+
+                    required property var modelData
+                    readonly property bool isSelected: root.currentPlatform === modelData.id
+
+                    implicitHeight: 34
+                    radius: Tokens.rounding.small
+                    color: isSelected ? Colours.palette.m3primaryContainer : "transparent"
+                    Layout.fillWidth: true
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: Tokens.padding.small
+                        anchors.rightMargin: Tokens.padding.small
+                        spacing: Tokens.spacing.small
+
+                        MaterialIcon {
+                            text: platChoice.modelData.icon
+                            color: platChoice.isSelected ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3onSurfaceVariant
+                            fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
+                        }
+
+                        StyledText {
+                            text: platChoice.modelData.label
+                            font: Tokens.font.label.medium
+                            color: platChoice.isSelected ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3onSurface
+                            Layout.fillWidth: true
+                        }
+
+                        MaterialIcon {
+                            visible: platChoice.isSelected
+                            text: "check"
+                            color: Colours.palette.m3primary
+                            fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
+                        }
+                    }
+
+                    StateLayer {
+                        anchors.fill: parent
+                        radius: Tokens.rounding.small
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            platformPopup.isOpen = false;
+                            if (root.currentPlatform !== platChoice.modelData.id) {
+                                root.platformChanged(platChoice.modelData.id);
                             }
                         }
                     }

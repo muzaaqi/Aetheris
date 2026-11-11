@@ -24,6 +24,57 @@ PanelWindow {
     property var projectList: []
     property string activeSessionId: ""
 
+    readonly property var previewProjects: [
+        {
+            id: "/home/muzaaqi/Projects/Aetheris",
+            name: "Aetheris",
+            path: "/home/muzaaqi/Projects/Aetheris",
+            sessions: [
+                { id: "s1", title: "Aetheris Daemon Foundation Setup", time_ago: "1m", is_active: true, last_modified: 0 }
+            ]
+        },
+        {
+            id: "/home/muzaaqi/Learn/uts_fd",
+            name: "uts_fd",
+            path: "/home/muzaaqi/Learn/uts_fd",
+            sessions: [
+                { id: "s2", title: "Digital Forensics Exam Files Review", time_ago: "1d", is_active: false, last_modified: 0 }
+            ]
+        },
+        {
+            id: "/home/muzaaqi/Projects/MuMu",
+            name: "MuMu - Multifunctional Discord Bot",
+            path: "/home/muzaaqi/Projects/MuMu",
+            sessions: [
+                { id: "s3", title: "Inisialisasi Proyek Dan Aturan Kerja", time_ago: "2d", is_active: false, last_modified: 0 }
+            ]
+        },
+        {
+            id: "/home/muzaaqi/Projects/podo",
+            name: "podo",
+            path: "/home/muzaaqi/Projects/podo",
+            sessions: [
+                { id: "s4", title: "Reading Agents Documentation", time_ago: "3d", is_active: false, last_modified: 0 }
+            ]
+        },
+        {
+            id: "/home/muzaaqi/Projects/Mobile-Computing",
+            name: "Mobile Computing",
+            path: "/home/muzaaqi/Projects/Mobile-Computing",
+            sessions: [
+                { id: "s5", title: "Obsidian Journal Review Assignment", time_ago: "4d", is_active: false, last_modified: 0 }
+            ]
+        },
+        {
+            id: "/home/muzaaqi/Projects/ON-FIRE",
+            name: "ON-FIRE",
+            path: "/home/muzaaqi/Projects/ON-FIRE",
+            sessions: [
+                { id: "s6", title: "Analisis Project Baru", time_ago: "4d", is_active: false, last_modified: 0 }
+            ]
+        }
+    ]
+
     implicitWidth: root.isSidebarOpen ? 760 : 480
     Behavior on implicitWidth {
         NumberAnimation {
@@ -324,7 +375,10 @@ PanelWindow {
         id: surfaceRect
 
         radius: Tokens.rounding.extraLarge
-        color: Colours.tPalette.m3surfaceContainerHigh
+        color: Colours.palette.m3surface
+        border.color: Colours.palette.m3outlineVariant
+        border.width: 1
+        clip: true
 
         anchors.fill: parent
 
@@ -332,203 +386,165 @@ PanelWindow {
             spacing: 0
             anchors.fill: parent
 
-            // Header bar
+            // Header bar (seamless top section)
             StyledRect {
-                implicitHeight: 68
-                radius: Tokens.rounding.extraLarge
+                implicitHeight: 48
                 color: Colours.palette.m3surfaceContainer
-
                 Layout.fillWidth: true
 
-                ColumnLayout {
+                RowLayout {
                     anchors {
                         fill: parent
                         leftMargin: Tokens.padding.large
                         rightMargin: Tokens.padding.medium
-                        topMargin: Tokens.padding.small
-                        bottomMargin: Tokens.padding.small
                     }
-                    spacing: Tokens.spacing.extraSmall
+                    spacing: Tokens.spacing.small
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Tokens.spacing.small
+                    MaterialIcon {
+                        text: "smart_toy"
+                        color: root.wsConnected ? Colours.palette.m3primary : Colours.palette.m3outline
+                        fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
+                    }
+
+                    StyledText {
+                        text: "Aetheris HUD"
+                        font: Tokens.font.title.small
+                        color: Colours.palette.m3onSurface
+                    }
+
+                    // Project Explorer sidebar toggle button
+                    StyledRect {
+                        implicitWidth: 28
+                        implicitHeight: 28
+                        radius: Tokens.rounding.full
+                        color: root.isSidebarOpen ? Colours.palette.m3surfaceContainerHighest : "transparent"
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Toggle Project Explorer"
 
                         MaterialIcon {
-                            text: "smart_toy"
-                            color: root.wsConnected ? Colours.palette.m3primary : Colours.palette.m3outline
+                            anchors.centerIn: parent
+                            text: root.isSidebarOpen ? "dock_to_right" : "view_sidebar"
+                            color: root.isSidebarOpen ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
                             fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
                         }
 
-                        StyledText {
-                            text: "Aetheris HUD"
-                            font: Tokens.font.title.small
-                            color: Colours.palette.m3onSurface
-                        }
-
-                        // Project Explorer sidebar toggle button
-                        StyledRect {
-                            implicitWidth: 28
-                            implicitHeight: 28
+                        StateLayer {
+                            anchors.fill: parent
                             radius: Tokens.rounding.full
-                            color: root.isSidebarOpen ? Colours.palette.m3surfaceContainerHighest : "transparent"
-                            Accessible.role: Accessible.Button
-                            Accessible.name: "Toggle Project Explorer"
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.isSidebarOpen = !root.isSidebarOpen
+                        }
+                    }
+
+                    // Active Project Pill
+                    StyledRect {
+                        visible: Boolean(root.currentWorkspacePath)
+                        implicitHeight: 24
+                        implicitWidth: projRow.implicitWidth + Tokens.padding.medium
+                        radius: Tokens.rounding.full
+                        color: Colours.palette.m3surfaceContainerHigh
+
+                        RowLayout {
+                            id: projRow
+                            anchors.centerIn: parent
+                            spacing: Tokens.spacing.extraSmall
 
                             MaterialIcon {
-                                anchors.centerIn: parent
-                                text: root.isSidebarOpen ? "dock_to_right" : "view_sidebar"
-                                color: root.isSidebarOpen ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
-                                fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
-                            }
-
-                            StateLayer {
-                                anchors.fill: parent
-                                radius: Tokens.rounding.full
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.isSidebarOpen = !root.isSidebarOpen
-                            }
-                        }
-
-                        Item {
-                            Layout.fillWidth: true
-                        }
-
-                        StyledRect {
-                            implicitWidth: 28
-                            implicitHeight: 28
-                            radius: Tokens.rounding.full
-                            color: "transparent"
-
-                            StateLayer {
-                                anchors.fill: parent
-                                radius: Tokens.rounding.full
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.visible = false
-                            }
-
-                            MaterialIcon {
-                                anchors.centerIn: parent
-                                text: "close"
+                                text: "folder"
                                 color: Colours.palette.m3onSurfaceVariant
                                 fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
+                            }
+
+                            StyledText {
+                                text: {
+                                    if (!root.currentWorkspacePath)
+                                        return "";
+                                    const clean = root.currentWorkspacePath.replace(/\/+$/, "");
+                                    return clean.substring(clean.lastIndexOf("/") + 1) || root.currentWorkspacePath;
+                                }
+                                color: Colours.palette.m3onSurfaceVariant
+                                font: Tokens.font.label.small
+                                elide: Text.ElideMiddle
+                                Layout.maximumWidth: 120
                             }
                         }
                     }
 
-                    // Context badges row
-                    RowLayout {
+                    // Git Branch Badge
+                    StyledRect {
+                        visible: Boolean(root.currentGitBranch)
+                        implicitHeight: 24
+                        implicitWidth: branchRow.implicitWidth + Tokens.padding.medium
+                        radius: Tokens.rounding.full
+                        color: Colours.palette.m3secondaryContainer
+
+                        RowLayout {
+                            id: branchRow
+                            anchors.centerIn: parent
+                            spacing: Tokens.spacing.extraSmall
+
+                            MaterialIcon {
+                                text: "fork_right"
+                                color: Colours.palette.m3onSecondaryContainer
+                                fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
+                            }
+
+                            StyledText {
+                                text: root.currentGitBranch
+                                color: Colours.palette.m3onSecondaryContainer
+                                font: Tokens.font.label.small
+                                elide: Text.ElideMiddle
+                                Layout.maximumWidth: 110
+                            }
+                        }
+                    }
+
+                    Item {
                         Layout.fillWidth: true
-                        spacing: Tokens.spacing.small
+                    }
 
-                        // Active Project Pill
-                        StyledRect {
-                            visible: Boolean(root.currentWorkspacePath)
-                            implicitHeight: 22
-                            implicitWidth: projRow.implicitWidth + Tokens.padding.medium
+                    // Connection status
+                    StyledText {
+                        visible: !root.wsConnected
+                        text: "Connecting..."
+                        font: Tokens.font.label.small
+                        color: Colours.palette.m3outline
+                    }
+
+                    // Close Button
+                    StyledRect {
+                        implicitWidth: 28
+                        implicitHeight: 28
+                        radius: Tokens.rounding.full
+                        color: "transparent"
+
+                        StateLayer {
+                            anchors.fill: parent
                             radius: Tokens.rounding.full
-                            color: Colours.palette.m3surfaceContainerHigh
-
-                            RowLayout {
-                                id: projRow
-                                anchors.centerIn: parent
-                                spacing: Tokens.spacing.extraSmall
-
-                                MaterialIcon {
-                                    text: "folder"
-                                    color: Colours.palette.m3onSurfaceVariant
-                                    fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
-                                }
-
-                                StyledText {
-                                    text: {
-                                        if (!root.currentWorkspacePath)
-                                            return "";
-                                        const clean = root.currentWorkspacePath.replace(/\/+$/, "");
-                                        return clean.substring(clean.lastIndexOf("/") + 1) || root.currentWorkspacePath;
-                                    }
-                                    color: Colours.palette.m3onSurfaceVariant
-                                    font: Tokens.font.label.small
-                                    elide: Text.ElideMiddle
-                                    Layout.maximumWidth: 120
-                                }
-                            }
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.visible = false
                         }
 
-                        // Git Branch Badge
-                        StyledRect {
-                            visible: Boolean(root.currentGitBranch)
-                            implicitHeight: 22
-                            implicitWidth: branchRow.implicitWidth + Tokens.padding.medium
-                            radius: Tokens.rounding.full
-                            color: Colours.palette.m3secondaryContainer
-
-                            RowLayout {
-                                id: branchRow
-                                anchors.centerIn: parent
-                                spacing: Tokens.spacing.extraSmall
-
-                                MaterialIcon {
-                                    text: "fork_right"
-                                    color: Colours.palette.m3onSecondaryContainer
-                                    fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
-                                }
-
-                                StyledText {
-                                    text: root.currentGitBranch
-                                    color: Colours.palette.m3onSecondaryContainer
-                                    font: Tokens.font.label.small
-                                    elide: Text.ElideMiddle
-                                    Layout.maximumWidth: 110
-                                }
-                            }
-                        }
-
-                        // Skills Count Badge
-                        StyledRect {
-                            visible: root.skillsCount > 0
-                            implicitHeight: 22
-                            implicitWidth: skillsRow.implicitWidth + Tokens.padding.medium
-                            radius: Tokens.rounding.full
-                            color: Colours.palette.m3tertiaryContainer
-
-                            RowLayout {
-                                id: skillsRow
-                                anchors.centerIn: parent
-                                spacing: Tokens.spacing.extraSmall
-
-                                MaterialIcon {
-                                    text: "bolt"
-                                    color: Colours.palette.m3onTertiaryContainer
-                                    fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
-                                }
-
-                                StyledText {
-                                    text: root.skillsCount + (root.skillsCount === 1 ? " skill" : " skills")
-                                    color: Colours.palette.m3onTertiaryContainer
-                                    font: Tokens.font.label.small
-                                }
-                            }
-                        }
-
-                        Item {
-                            Layout.fillWidth: true
-                        }
-
-                        // Connection status
-                        StyledText {
-                            visible: !root.wsConnected
-                            text: "Connecting..."
-                            font: Tokens.font.label.small
-                            color: Colours.palette.m3outline
+                        MaterialIcon {
+                            anchors.centerIn: parent
+                            text: "close"
+                            color: Colours.palette.m3onSurfaceVariant
+                            fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
                         }
                     }
                 }
             }
 
-            // Body Row: Collapsible ProjectExplorer + Main ChatView
+            // 1px Horizontal Divider below Header
+            StyledRect {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: Colours.palette.m3outlineVariant
+            }
+
+            // Body Row: Collapsible ProjectExplorer + 1px Divider + Main ChatView
             RowLayout {
-                spacing: Tokens.spacing.small
+                spacing: 0
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
@@ -539,7 +555,7 @@ PanelWindow {
                     Layout.preferredWidth: root.isSidebarOpen ? 260 : 0
                     visible: Layout.preferredWidth > 0
                     clip: true
-                    projects: root.projectList
+                    projects: root.projectList.length > 0 ? root.projectList : (root.wsConnected ? [] : root.previewProjects)
                     activeSessionId: root.activeSessionId
                     currentPlatform: chatView.currentPlatform
                     Layout.fillHeight: true
@@ -575,6 +591,14 @@ PanelWindow {
                             diff: ""
                         });
                     }
+                }
+
+                // 1px Vertical Divider between Sidebar and ChatView
+                StyledRect {
+                    visible: root.isSidebarOpen
+                    implicitWidth: 1
+                    Layout.fillHeight: true
+                    color: Colours.palette.m3outlineVariant
                 }
 
                 // Chat View
