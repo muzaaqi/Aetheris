@@ -23,11 +23,9 @@ fn parse_transcript_line_extracts_done_flag() {
 }
 
 #[test]
-fn parse_transcript_line_extracts_thinking_when_content_empty() {
+fn parse_transcript_line_ignores_thinking_when_content_empty() {
     let json = r#"{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","content":"","thinking":"Thinking about query plan...","status":"RUNNING"}"#;
-    let (token, done) = parse_transcript_line(json).expect("parse failed");
-    assert_eq!(token, "Thinking about query plan...");
-    assert!(!done);
+    assert!(parse_transcript_line(json).is_none());
 }
 
 #[test]

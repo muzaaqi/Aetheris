@@ -20,34 +20,15 @@ pub fn parse_transcript_line(line: &str) -> Option<(String, bool)> {
         || entry_type == Some("MODEL_RESPONSE")
     {
         let content = val.get("content").and_then(|c| c.as_str()).unwrap_or("");
-        let thinking = val.get("thinking").and_then(|t| t.as_str()).unwrap_or("");
-        let status = val.get("status").and_then(|s| s.as_str());
-        let has_tool_calls = val
-            .get("tool_calls")
-            .and_then(|tc| tc.as_array())
-            .map(|a| !a.is_empty())
-            .unwrap_or(false);
-
-        // If content is empty but thinking is present, stream thinking
-        let text_to_emit = if !content.is_empty() {
-            content
-        } else if !thinking.is_empty() {
-            thinking
-        } else {
-            ""
-        };
-
-        // If both content and thinking are empty (e.g. tool execution step), skip emitting premature completion
-        if text_to_emit.is_empty() && has_tool_calls {
+        if content.is_empty() {
             return None;
         }
 
+        let status = val.get("status").and_then(|s| s.as_str());
         let done =
             status == Some("DONE") || val.get("done").and_then(|d| d.as_bool()).unwrap_or(false);
 
-        if !text_to_emit.is_empty() || done {
-            return Some((text_to_emit.to_string(), done));
-        }
+        return Some((content.to_string(), done));
     } else if entry_type == Some("assistant")
         && let Some(msg) = val.get("message")
     {
