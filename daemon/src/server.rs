@@ -270,7 +270,7 @@ async fn handle_client(
                                     }
                                 } else if platform == "antigravity" {
                                     if let Some(db) = crate::session::default_antigravity_db_path() {
-                                        match crate::session::scan_antigravity_projects(&db, active_id.as_deref()).await {
+                                        match crate::session::scan_antigravity_projects(&db, None, active_id.as_deref()).await {
                                             Ok(p) => p,
                                             Err(e) => {
                                                 tracing::warn!("Failed to scan Antigravity projects from {}: {e}", db.display());

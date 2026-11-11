@@ -49,7 +49,10 @@ async fn test_scan_antigravity_projects() {
     .unwrap();
     drop(conn);
 
-    let projects = scan_antigravity_projects(&db_path, Some("sess_1"))
+    let empty_projects_dir = dir.path().join("empty_projects");
+    std::fs::create_dir_all(&empty_projects_dir).unwrap();
+
+    let projects = scan_antigravity_projects(&db_path, Some(&empty_projects_dir), Some("sess_1"))
         .await
         .unwrap();
     assert_eq!(projects.len(), 2);
@@ -58,12 +61,12 @@ async fn test_scan_antigravity_projects() {
         .iter()
         .find(|p| p.name == "Aetheris")
         .expect("Aetheris project missing");
-    assert_eq!(aetheris.sessions.len(), 3); // sess_1, sess_2, sess_untitled (subagent excluded)
-    assert_eq!(aetheris.sessions[0].id, "sess_untitled");
-    assert_eq!(aetheris.sessions[0].title, "New Conversation");
-    assert_eq!(aetheris.sessions[1].id, "sess_1");
-    assert!(aetheris.sessions[1].is_active);
-    assert!(!aetheris.sessions[2].is_active);
+    // sess_untitled (empty title) and subagent_1 (nesting_depth > 0) excluded
+    assert_eq!(aetheris.sessions.len(), 2);
+    assert_eq!(aetheris.sessions[0].id, "sess_1");
+    assert!(aetheris.sessions[0].is_active);
+    assert_eq!(aetheris.sessions[1].id, "sess_2");
+    assert!(!aetheris.sessions[1].is_active);
 
     let details = aetheris_daemon::session::get_session_details(&db_path, "sess_1")
         .await
@@ -84,6 +87,138 @@ async fn test_scan_antigravity_projects() {
         .expect("uts_fd project missing");
     assert_eq!(uts.sessions.len(), 1);
     assert_eq!(uts.sessions[0].id, "sess_3");
+}
+
+#[tokio::test]
+async fn test_scan_antigravity_projects_with_registered_configs() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("conversation_summaries.db");
+    let projects_dir = dir.path().join("projects");
+    std::fs::create_dir_all(&projects_dir).unwrap();
+
+    let mumu_folder = dir.path().join("MuMu");
+    let aetheris_folder = dir.path().join("Aetheris");
+    std::fs::create_dir_all(&mumu_folder).unwrap();
+    std::fs::create_dir_all(&aetheris_folder).unwrap();
+
+    let mumu_json = format!(
+        r#"{{
+            "id": "proj-mumu-1",
+            "name": "MuMu - Multifunctional Discord Bot",
+            "projectResources": {{
+                "resources": [
+                    {{
+                        "gitFolder": {{
+                            "folderUri": "file://{}"
+                        }}
+                    }}
+                ]
+            }}
+        }}"#,
+        mumu_folder.display()
+    );
+    std::fs::write(projects_dir.join("proj-mumu-1.json"), mumu_json).unwrap();
+
+    let aetheris_json = format!(
+        r#"{{
+            "id": "proj-aetheris-2",
+            "name": "Aetheris",
+            "projectResources": {{
+                "resources": [
+                    {{
+                        "folderUri": "file://{}"
+                    }}
+                ]
+            }}
+        }}"#,
+        aetheris_folder.display()
+    );
+    std::fs::write(projects_dir.join("proj-aetheris-2.json"), aetheris_json).unwrap();
+
+    // Default CLI project file that should be skipped
+    std::fs::write(
+        projects_dir.join("default-cli-project.json"),
+        r#"{"id": "default-cli-project", "name": "CLI Project"}"#,
+    )
+    .unwrap();
+
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute(
+        "CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            workspace_uris TEXT NOT NULL,
+            last_modified_time DATETIME NOT NULL,
+            nesting_depth INTEGER NOT NULL DEFAULT 0,
+            project_id TEXT NOT NULL DEFAULT ''
+        )",
+        [],
+    )
+    .unwrap();
+
+    conn.execute(
+        &format!(
+            "INSERT INTO conversation_summaries (conversation_id, title, workspace_uris, last_modified_time, nesting_depth, project_id)
+             VALUES ('mumu_sess_1', 'Setup Discord Client', '[\"file://{}\"]', '2026-11-08 12:00:00', 0, 'proj-mumu-1'),
+                    ('aetheris_sess_1', 'Daemon Setup', '[\"file://{}\"]', '2026-11-11 12:00:00', 0, 'proj-aetheris-2'),
+                    ('cli_sess_1', 'Internal CLI Run', '[\"file://{}\"]', '2026-11-11 13:00:00', 0, 'default-cli-project'),
+                    ('empty_title_sess', '', '[\"file://{}\"]', '2026-11-11 14:00:00', 0, 'proj-aetheris-2');",
+            mumu_folder.display(),
+            aetheris_folder.display(),
+            aetheris_folder.display(),
+            aetheris_folder.display()
+        ),
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let projects =
+        scan_antigravity_projects(&db_path, Some(&projects_dir), Some("aetheris_sess_1"))
+            .await
+            .unwrap();
+
+    // Only 2 registered projects, CLI project excluded
+    assert_eq!(projects.len(), 2);
+
+    // Sorted by activity: Aetheris is more recent (Nov 11) than MuMu (Nov 8)
+    assert_eq!(projects[0].name, "Aetheris");
+    assert_eq!(projects[0].id, "proj-aetheris-2");
+    assert_eq!(projects[0].sessions.len(), 1);
+    assert_eq!(projects[0].sessions[0].id, "aetheris_sess_1");
+    assert!(projects[0].sessions[0].is_active);
+
+    assert_eq!(projects[1].name, "MuMu - Multifunctional Discord Bot");
+    assert_eq!(projects[1].id, "proj-mumu-1");
+    assert_eq!(projects[1].sessions.len(), 1);
+    assert_eq!(projects[1].sessions[0].id, "mumu_sess_1");
+    assert!(!projects[1].sessions[0].is_active);
+}
+
+#[tokio::test]
+async fn test_scan_real_antigravity_projects_matches_official() {
+    let db = match aetheris_daemon::session::default_antigravity_db_path() {
+        Some(d) => d,
+        None => return,
+    };
+    if aetheris_daemon::session::default_antigravity_projects_dir().is_none() {
+        return;
+    }
+    let projects = scan_antigravity_projects(&db, None, None).await.unwrap();
+    println!("\n=== FOUND {} REAL PROJECTS ===", projects.len());
+    for p in &projects {
+        println!("📁 {} (id: {}, path: {})", p.name, p.id, p.path);
+        for s in &p.sessions {
+            println!("   {} [{}]", s.title, s.time_ago);
+        }
+    }
+    assert_eq!(projects.len(), 6);
+    assert_eq!(projects[0].name, "Aetheris");
+    assert_eq!(projects[1].name, "uts_fd");
+    assert_eq!(projects[2].name, "MuMu - Multifunctional Discord Bot");
+    assert_eq!(projects[3].name, "podo");
+    assert_eq!(projects[4].name, "Mobile Computing");
+    assert_eq!(projects[5].name, "ON-FIRE");
 }
 
 #[tokio::test]
