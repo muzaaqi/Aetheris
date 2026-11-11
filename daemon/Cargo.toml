@@ -26,6 +26,9 @@ notify = "7.0"
 ignore = "0.4"
 walkdir = "2.5"
 
+# SQLite session database reader
+rusqlite = { version = "0.33", features = ["bundled"] }
+
 # Error handling
 thiserror = "2.0"
 
