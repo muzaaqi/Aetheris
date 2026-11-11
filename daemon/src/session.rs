@@ -172,7 +172,7 @@ fn scan_antigravity_projects_sync(
         })
         .collect();
 
-    projects.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    projects.sort_by_key(|a| a.name.to_lowercase());
     Ok(projects)
 }
 
@@ -249,7 +249,10 @@ pub async fn scan_claude_projects(
 
                 sessions.push(SessionInfo {
                     id: session_id.to_string(),
-                    title: format!("Claude Session ({})", &session_id[..session_id.len().min(8)]),
+                    title: format!(
+                        "Claude Session ({})",
+                        &session_id[..session_id.len().min(8)]
+                    ),
                     time_ago,
                     is_active,
                     last_modified,
@@ -257,7 +260,7 @@ pub async fn scan_claude_projects(
             }
         }
 
-        sessions.sort_by(|a, b| b.last_modified.cmp(&a.last_modified));
+        sessions.sort_by_key(|a| std::cmp::Reverse(a.last_modified));
 
         if !sessions.is_empty() {
             projects.push(ProjectInfo {
@@ -269,7 +272,7 @@ pub async fn scan_claude_projects(
         }
     }
 
-    projects.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    projects.sort_by_key(|a| a.name.to_lowercase());
     Ok(projects)
 }
 
@@ -278,11 +281,7 @@ pub async fn scan_claude_projects(
 pub fn default_antigravity_db_path() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
     let db = PathBuf::from(home).join(".gemini/antigravity/conversation_summaries.db");
-    if db.exists() {
-        Some(db)
-    } else {
-        None
-    }
+    if db.exists() { Some(db) } else { None }
 }
 
 /// Locates the default Claude Code projects directory in `~/.claude/projects`.
@@ -290,9 +289,5 @@ pub fn default_antigravity_db_path() -> Option<PathBuf> {
 pub fn default_claude_projects_dir() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
     let dir = PathBuf::from(home).join(".claude/projects");
-    if dir.exists() {
-        Some(dir)
-    } else {
-        None
-    }
+    if dir.exists() { Some(dir) } else { None }
 }

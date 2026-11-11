@@ -11,6 +11,7 @@ pub mod interception;
 pub mod mcp;
 pub mod protocol;
 pub mod server;
+pub mod session;
 pub mod transcript;
 
 use std::time::Duration;

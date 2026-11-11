@@ -122,6 +122,7 @@ async fn handle_client(
 
     let (mut sink, mut reader) = ws_stream.split();
     let mut event_rx = event_tx.subscribe();
+    let active_session_id = Arc::new(RwLock::new(None::<String>));
 
     loop {
         tokio::select! {
@@ -245,11 +246,49 @@ async fn handle_client(
                                     }
                                 }
                             }
-                            Ok(ClientMessage::ListProjects(_)) => {
-                                tracing::debug!("ListProjects received from {peer_addr}");
+                            Ok(ClientMessage::ListProjects(payload)) => {
+                                tracing::debug!("ListProjects received from {peer_addr} for {}", payload.platform);
+                                let platform = payload.platform.to_lowercase();
+                                let active_id = active_session_id.read().await.clone();
+                                let projects = if platform == "claude" {
+                                    if let Some(dir) = crate::session::default_claude_projects_dir() {
+                                        crate::session::scan_claude_projects(&dir, active_id.as_deref()).await.unwrap_or_default()
+                                    } else {
+                                        Vec::new()
+                                    }
+                                } else if let Some(db) = crate::session::default_antigravity_db_path() {
+                                    crate::session::scan_antigravity_projects(&db, active_id.as_deref()).await.unwrap_or_default()
+                                } else {
+                                    Vec::new()
+                                };
+
+                                let resp = ServerMessage::ProjectList(crate::protocol::ProjectListPayload {
+                                    platform: payload.platform,
+                                    projects,
+                                });
+                                if let Ok(json) = serde_json::to_string(&resp)
+                                    && let Err(e) = sink.send(Message::Text(json.into())).await
+                                {
+                                    tracing::debug!("Failed to send ProjectList to {peer_addr}: {e}");
+                                    break;
+                                }
                             }
-                            Ok(ClientMessage::SwitchSession(_)) => {
-                                tracing::debug!("SwitchSession received from {peer_addr}");
+                            Ok(ClientMessage::SwitchSession(payload)) => {
+                                tracing::info!("SwitchSession requested for session: {}", payload.session_id);
+                                *active_session_id.write().await = Some(payload.session_id.clone());
+
+                                let resp = ServerMessage::SessionSwitched(crate::protocol::SessionSwitchedPayload {
+                                    platform: payload.platform,
+                                    session_id: payload.session_id,
+                                    title: String::new(),
+                                    workspace_path: String::new(),
+                                });
+                                if let Ok(json) = serde_json::to_string(&resp)
+                                    && let Err(e) = sink.send(Message::Text(json.into())).await
+                                {
+                                    tracing::debug!("Failed to send SessionSwitched to {peer_addr}: {e}");
+                                    break;
+                                }
                             }
                             Err(e) => {
                                 tracing::warn!("Received invalid ClientMessage JSON from {peer_addr}: {e}");

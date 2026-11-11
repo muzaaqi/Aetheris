@@ -1,7 +1,9 @@
 use std::path::Path;
 use tempfile::tempdir;
 
-use aetheris_daemon::session::{format_relative_time, scan_antigravity_projects, scan_claude_projects};
+use aetheris_daemon::session::{
+    format_relative_time, scan_antigravity_projects, scan_claude_projects,
+};
 
 #[test]
 fn test_format_relative_time() {
@@ -44,16 +46,24 @@ async fn test_scan_antigravity_projects() {
     .unwrap();
     drop(conn);
 
-    let projects = scan_antigravity_projects(&db_path, Some("sess_1")).await.unwrap();
+    let projects = scan_antigravity_projects(&db_path, Some("sess_1"))
+        .await
+        .unwrap();
     assert_eq!(projects.len(), 2);
 
-    let aetheris = projects.iter().find(|p| p.name == "Aetheris").expect("Aetheris project missing");
+    let aetheris = projects
+        .iter()
+        .find(|p| p.name == "Aetheris")
+        .expect("Aetheris project missing");
     assert_eq!(aetheris.sessions.len(), 2); // subagent with nesting_depth=1 excluded
     assert_eq!(aetheris.sessions[0].id, "sess_1");
     assert!(aetheris.sessions[0].is_active);
     assert!(!aetheris.sessions[1].is_active);
 
-    let uts = projects.iter().find(|p| p.name == "uts_fd").expect("uts_fd project missing");
+    let uts = projects
+        .iter()
+        .find(|p| p.name == "uts_fd")
+        .expect("uts_fd project missing");
     assert_eq!(uts.sessions.len(), 1);
     assert_eq!(uts.sessions[0].id, "sess_3");
 }

@@ -190,7 +190,6 @@ fn tool_call_request_with_diff_roundtrips() {
     assert_eq!(msg, deserialized);
 }
 
-
 #[test]
 fn tool_call_result_serializes_and_roundtrips() {
     use aetheris_daemon::protocol::{ServerMessage, ToolCallResultPayload};
@@ -205,7 +204,6 @@ fn tool_call_result_serializes_and_roundtrips() {
     let deserialized: ServerMessage = serde_json::from_str(&json).unwrap();
     assert_eq!(msg, deserialized);
 }
-
 
 #[test]
 fn project_list_serializes_and_deserializes() {
