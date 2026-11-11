@@ -72,6 +72,7 @@ pub fn parse_tool_call_to_activity_step(tool_call: &serde_json::Value) -> Option
                 detail,
                 diff_add: None,
                 diff_del: None,
+                exit_code: None,
             })
         }
         "edit_file" => {
@@ -115,6 +116,7 @@ pub fn parse_tool_call_to_activity_step(tool_call: &serde_json::Value) -> Option
                 detail,
                 diff_add: Some(add_count),
                 diff_del: Some(del_count),
+                exit_code: None,
             })
         }
         "write_file" => {
@@ -137,16 +139,17 @@ pub fn parse_tool_call_to_activity_step(tool_call: &serde_json::Value) -> Option
             } else {
                 content_str.lines().count() as i32
             };
-            let detail = format!("+{add_count}");
+            let detail = format!("+{add_count} -0");
 
             Some(ActivityStep {
-                action: "edited".to_string(),
+                action: "created".to_string(),
                 verb: "Created".to_string(),
                 icon,
                 target: file_name.to_string(),
                 detail,
                 diff_add: Some(add_count),
                 diff_del: Some(0),
+                exit_code: None,
             })
         }
         "run_command" => {
@@ -180,6 +183,7 @@ pub fn parse_tool_call_to_activity_step(tool_call: &serde_json::Value) -> Option
                 detail: ">".to_string(),
                 diff_add: None,
                 diff_del: None,
+                exit_code: None,
             })
         }
         "manage_task" => {
@@ -206,6 +210,7 @@ pub fn parse_tool_call_to_activity_step(tool_call: &serde_json::Value) -> Option
                 detail: String::new(),
                 diff_add: None,
                 diff_del: None,
+                exit_code: None,
             })
         }
         "invoke_subagent" => {
@@ -246,6 +251,7 @@ pub fn parse_tool_call_to_activity_step(tool_call: &serde_json::Value) -> Option
                 detail: ">".to_string(),
                 diff_add: None,
                 diff_del: None,
+                exit_code: None,
             })
         }
         other => Some(ActivityStep {
@@ -256,6 +262,7 @@ pub fn parse_tool_call_to_activity_step(tool_call: &serde_json::Value) -> Option
             detail: ">".to_string(),
             diff_add: None,
             diff_del: None,
+            exit_code: None,
         }),
     }
 }
@@ -274,6 +281,7 @@ pub fn compute_activity_group_title(steps: &[ActivityStep], is_running: bool) ->
         match last.action.as_str() {
             "ran" => return format!("Running {}...", last.target),
             "edited" => return format!("Editing {}...", last.target),
+            "created" => return format!("Creating {}...", last.target),
             "analyzed" => return format!("Reading {}...", last.target),
             _ => return format!("{}...", last.verb),
         }
@@ -285,13 +293,16 @@ pub fn compute_activity_group_title(steps: &[ActivityStep], is_running: bool) ->
         match step.action.as_str() {
             "ran" => return format!("Ran {} >", step.target),
             "edited" => return format!("Edited {}", step.target),
+            "created" => return format!("Created {}", step.target),
             "analyzed" => return format!("Analyzed {}", step.target),
             _ => return format!("{} {}", step.verb, step.target),
         }
     }
 
     let has_reads = steps.iter().any(|s| s.action == "analyzed");
-    let has_edits = steps.iter().any(|s| s.action == "edited");
+    let has_edits = steps
+        .iter()
+        .any(|s| s.action == "edited" || s.action == "created");
     let has_runs = steps.iter().any(|s| s.action == "ran");
 
     if has_reads && has_runs && has_edits {
@@ -307,7 +318,11 @@ pub fn compute_activity_group_title(steps: &[ActivityStep], is_running: bool) ->
     } else if has_reads {
         "Explored files".to_string()
     } else if has_edits {
-        "Edited files".to_string()
+        if steps.iter().all(|s| s.action == "created") {
+            "Created files".to_string()
+        } else {
+            "Edited files".to_string()
+        }
     } else {
         "Activity".to_string()
     }
@@ -429,30 +444,55 @@ pub async fn load_transcript_history(
                         ..Default::default()
                     });
                 }
-            } else if source == "SYSTEM" || entry_type == "SYSTEM_MESSAGE" {
-                if let Some(content) = val.get("content").and_then(|c| c.as_str())
-                    && let Some(msg_idx) = content.find("[Message]")
-                {
-                    let msg_str = &content[msg_idx..];
-                    if let Some(sender_start) = msg_str.find("sender=") {
-                        let sender_part = &msg_str[sender_start + 7..];
-                        let sender = sender_part
-                            .split(|c: char| c.is_whitespace() || c == '>' || c == ']')
+            } else if entry_type == "GENERIC"
+                || source == "SYSTEM"
+                || entry_type == "SYSTEM_MESSAGE"
+            {
+                if let Some(content) = val.get("content").and_then(|c| c.as_str()) {
+                    if let Some(code_idx) = content.find("Command exited with code ") {
+                        let rest = &content[code_idx + 25..];
+                        let num_str = rest
+                            .split(|c: char| !c.is_ascii_digit())
                             .next()
-                            .unwrap_or("")
-                            .trim();
+                            .unwrap_or("");
+                        if let Ok(code) = num_str.parse::<i32>()
+                            && code != 0
+                            && let Some(last_msg) = messages
+                                .iter_mut()
+                                .rev()
+                                .find(|m| m.item_type.as_deref() == Some("activity"))
+                            && let Some(ref mut steps) = last_msg.activity_steps
+                            && let Some(last_step) =
+                                steps.iter_mut().rev().find(|s| s.action == "ran")
+                        {
+                            last_step.exit_code = Some(code);
+                            last_step.detail = format!("· Exited with code {code} >");
+                        }
+                    }
 
-                        if sender.contains("task-") {
-                            let step = ActivityStep {
-                                action: "killed".to_string(),
-                                verb: "Task".to_string(),
-                                icon: "terminal".to_string(),
-                                target: "Task completed".to_string(),
-                                detail: String::new(),
-                                diff_add: None,
-                                diff_del: None,
-                            };
-                            append_activity_steps(&mut messages, vec![step]);
+                    if let Some(msg_idx) = content.find("[Message]") {
+                        let msg_str = &content[msg_idx..];
+                        if let Some(sender_start) = msg_str.find("sender=") {
+                            let sender_part = &msg_str[sender_start + 7..];
+                            let sender = sender_part
+                                .split(|c: char| c.is_whitespace() || c == '>' || c == ']')
+                                .next()
+                                .unwrap_or("")
+                                .trim();
+
+                            if sender.contains("task-") {
+                                let step = ActivityStep {
+                                    action: "killed".to_string(),
+                                    verb: "Task".to_string(),
+                                    icon: "terminal".to_string(),
+                                    target: "Task completed".to_string(),
+                                    detail: String::new(),
+                                    diff_add: None,
+                                    diff_del: None,
+                                    exit_code: None,
+                                };
+                                append_activity_steps(&mut messages, vec![step]);
+                            }
                         }
                     }
                 }
@@ -516,9 +556,28 @@ pub async fn load_transcript_history(
                                         detail: ">".to_string(),
                                         diff_add: None,
                                         diff_del: None,
+                                        exit_code: None,
                                     });
                                 }
-                                "FileEdit" | "FileWrite" => {
+                                "FileWrite" => {
+                                    let path = input
+                                        .and_then(|i| i.get("file_path").or_else(|| i.get("path")))
+                                        .and_then(|p| p.as_str())
+                                        .unwrap_or("file");
+                                    let fname =
+                                        path.rsplit('/').find(|s| !s.is_empty()).unwrap_or(path);
+                                    claude_steps.push(ActivityStep {
+                                        action: "created".to_string(),
+                                        verb: "Created".to_string(),
+                                        icon: detect_file_icon(fname).to_string(),
+                                        target: fname.to_string(),
+                                        detail: "+0 -0".to_string(),
+                                        diff_add: Some(0),
+                                        diff_del: Some(0),
+                                        exit_code: None,
+                                    });
+                                }
+                                "FileEdit" => {
                                     let path = input
                                         .and_then(|i| i.get("file_path").or_else(|| i.get("path")))
                                         .and_then(|p| p.as_str())
@@ -533,6 +592,7 @@ pub async fn load_transcript_history(
                                         detail: String::new(),
                                         diff_add: None,
                                         diff_del: None,
+                                        exit_code: None,
                                     });
                                 }
                                 "View" => {
@@ -550,6 +610,7 @@ pub async fn load_transcript_history(
                                         detail: String::new(),
                                         diff_add: None,
                                         diff_del: None,
+                                        exit_code: None,
                                     });
                                 }
                                 _ => {}

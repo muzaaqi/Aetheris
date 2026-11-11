@@ -178,7 +178,7 @@ Item {
 
                         // Deleted lines diff (-M)
                         StyledText {
-                            visible: typeof stepDelegate.modelData.diff_del === "number" && stepDelegate.modelData.diff_del > 0
+                            visible: typeof stepDelegate.modelData.diff_del === "number" && stepDelegate.modelData.diff_del >= 0
                             text: "-" + (stepDelegate.modelData.diff_del || 0)
                             font: Tokens.font.body.small
                             color: "#f87171"
@@ -186,7 +186,7 @@ Item {
 
                         // Right chevron for commands or detail items
                         StyledText {
-                            visible: stepDelegate.modelData.action === "ran" || stepDelegate.modelData.detail === ">"
+                            visible: (stepDelegate.modelData.action === "ran" && (!stepDelegate.modelData.detail || !stepDelegate.modelData.detail.endsWith(">"))) || stepDelegate.modelData.detail === ">"
                             text: ">"
                             font: Tokens.font.body.small
                             color: Colours.palette.m3outline

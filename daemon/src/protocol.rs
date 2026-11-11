@@ -358,6 +358,10 @@ pub struct ActivityStep {
     /// Deleted lines count for edits, if applicable (e.g. `Some(6)` -> `"-6"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_del: Option<i32>,
+
+    /// Process exit code if non-zero (e.g. `Some(101)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
 /// A historical chat message exchanged during a session.

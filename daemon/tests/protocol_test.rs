@@ -328,6 +328,7 @@ fn activity_group_and_steps_serialization_roundtrip() {
         detail: "#L50-85".to_string(),
         diff_add: None,
         diff_del: None,
+        exit_code: None,
     };
     let step2 = ActivityStep {
         action: "edited".to_string(),
@@ -337,15 +338,17 @@ fn activity_group_and_steps_serialization_roundtrip() {
         detail: "+1 -5".to_string(),
         diff_add: Some(1),
         diff_del: Some(5),
+        exit_code: None,
     };
     let step3 = ActivityStep {
         action: "ran".to_string(),
         verb: "Ran".to_string(),
         icon: "terminal".to_string(),
         target: "grep tool_call_request excluding target".to_string(),
-        detail: ">".to_string(),
+        detail: "· Exited with code 101 >".to_string(),
         diff_add: None,
         diff_del: None,
+        exit_code: Some(101),
     };
 
     let item = aetheris_daemon::protocol::ChatHistoryItem {

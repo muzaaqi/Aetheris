@@ -431,3 +431,43 @@ async fn test_antigravity_history_task_message() {
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].target, "Task completed");
 }
+
+#[tokio::test]
+async fn test_antigravity_history_created_files_and_exit_code() {
+    let dir = tempdir().unwrap();
+    let log_path = dir.path().join("transcript.jsonl");
+
+    let sample_lines = r#"
+{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"Build component"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","tool_calls":[{"name":"write_file","args":{"Path":"qml/ThinkingRow.qml","Content":"line1\nline2\n"}}]}
+{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"cargo test","toolSummary":"run cargo test"}}]}
+{"step_index":3,"source":"MODEL","type":"GENERIC","content":"Created At: 2026-11-11\nCommand exited with code 101.\n"}
+"#;
+
+    tokio::fs::write(&log_path, sample_lines.trim())
+        .await
+        .unwrap();
+
+    let history = aetheris_daemon::session::load_transcript_history(&log_path, 20).await;
+    let activity_msg = history
+        .iter()
+        .find(|m| m.item_type.as_deref() == Some("activity"))
+        .expect("activity message missing");
+
+    let steps = activity_msg.activity_steps.as_ref().expect("steps missing");
+    assert_eq!(steps.len(), 2);
+
+    // Step 0: Created ThinkingRow.qml with +2 -0
+    assert_eq!(steps[0].action, "created");
+    assert_eq!(steps[0].verb, "Created");
+    assert_eq!(steps[0].target, "ThinkingRow.qml");
+    assert_eq!(steps[0].diff_add, Some(2));
+    assert_eq!(steps[0].diff_del, Some(0));
+
+    // Step 1: Ran run cargo test with Exited with code 101
+    assert_eq!(steps[1].action, "ran");
+    assert_eq!(steps[1].verb, "Ran");
+    assert_eq!(steps[1].target, "run cargo test");
+    assert_eq!(steps[1].exit_code, Some(101));
+    assert!(steps[1].detail.contains("Exited with code 101"));
+}
