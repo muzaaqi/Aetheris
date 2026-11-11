@@ -99,6 +99,27 @@ pub fn parse_transcript_line(line: &str) -> Option<(String, bool)> {
         if !text_to_emit.is_empty() || done {
             return Some((text_to_emit.to_string(), done));
         }
+    } else if entry_type == Some("assistant")
+        && let Some(msg) = val.get("message")
+    {
+        let mut text_parts = Vec::new();
+        if let Some(c_arr) = msg.get("content").and_then(|c| c.as_array()) {
+            for item in c_arr {
+                if item.get("type").and_then(|t| t.as_str()) == Some("text")
+                    && let Some(t) = item.get("text").and_then(|t| t.as_str())
+                {
+                    text_parts.push(t);
+                }
+            }
+        } else if let Some(c_str) = msg.get("content").and_then(|c| c.as_str()) {
+            text_parts.push(c_str);
+        }
+        let text = text_parts.join("\n");
+        let done = msg.get("stop_reason").and_then(|s| s.as_str()) == Some("end_turn")
+            || val.get("done").and_then(|d| d.as_bool()).unwrap_or(false);
+        if !text.is_empty() || done {
+            return Some((text, done));
+        }
     }
 
     None

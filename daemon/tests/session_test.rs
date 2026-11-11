@@ -265,3 +265,81 @@ async fn test_load_transcript_history() {
     assert_eq!(clamped_history[0].text, "What about integration tests?");
     assert_eq!(clamped_history[1].text, "Integration tests go in tests/.");
 }
+
+#[tokio::test]
+async fn test_load_claude_transcript_history() {
+    let dir = tempdir().unwrap();
+    let log_path = dir.path().join("session_123.jsonl");
+
+    let sample_claude_lines = r#"
+{"type":"last-prompt","lastPrompt":"bisa kirim notifikasi?","sessionId":"sess_claude_1"}
+{"type":"user","message":{"role":"user","content":"<local-command-caveat>Direct</local-command-caveat>"}}
+{"type":"user","message":{"role":"user","content":"bisa kirim notifikasi?"},"cwd":"/home/muzaaqi/Projects/MuMu"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Bisa, notifikasi sudah diatur."}]}}
+"#;
+
+    tokio::fs::write(&log_path, sample_claude_lines.trim())
+        .await
+        .unwrap();
+
+    let history = aetheris_daemon::session::load_transcript_history(&log_path, 10).await;
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].sender, "user");
+    assert_eq!(history[0].text, "bisa kirim notifikasi?");
+    assert_eq!(history[1].sender, "assistant");
+    assert_eq!(history[1].text, "Bisa, notifikasi sudah diatur.");
+
+    let (title, cwd) =
+        aetheris_daemon::session::get_claude_session_details(&log_path, "sess_claude_1").await;
+    assert_eq!(title, "bisa kirim notifikasi?");
+    assert_eq!(cwd, "/home/muzaaqi/Projects/MuMu");
+}
+
+#[tokio::test]
+async fn test_scan_claude_projects_with_sessions() {
+    let dir = tempdir().unwrap();
+    let claude_dir = dir.path().join(".claude");
+    let projects_dir = claude_dir.join("projects");
+    let mumu_proj_dir = projects_dir.join("-home-muzaaqi-Projects-MuMu");
+    std::fs::create_dir_all(&mumu_proj_dir).unwrap();
+
+    let session_file = mumu_proj_dir.join("sess_abc.jsonl");
+    let content = r#"
+{"type":"last-prompt","lastPrompt":"pahami project ini","sessionId":"sess_abc"}
+{"type":"user","message":{"role":"user","content":"pahami project ini"},"cwd":"/home/muzaaqi/Projects/MuMu"}
+"#;
+    std::fs::write(session_file, content.trim()).unwrap();
+
+    let projects = scan_claude_projects(&claude_dir, Some("sess_abc"))
+        .await
+        .unwrap();
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0].name, "MuMu");
+    assert_eq!(projects[0].path, "/home/muzaaqi/Projects/MuMu");
+    assert_eq!(projects[0].sessions.len(), 1);
+    assert_eq!(projects[0].sessions[0].id, "sess_abc");
+    assert_eq!(projects[0].sessions[0].title, "pahami project ini");
+    assert!(projects[0].sessions[0].is_active);
+}
+
+#[tokio::test]
+async fn test_scan_real_claude_projects_if_present() {
+    let claude_dir = match aetheris_daemon::session::default_claude_projects_dir() {
+        Some(d) => d,
+        None => return,
+    };
+    let projects = scan_claude_projects(&claude_dir, None).await.unwrap();
+    println!("\n=== FOUND {} REAL CLAUDE PROJECTS ===", projects.len());
+    for p in &projects {
+        println!("📁 {} (path: {})", p.name, p.path);
+        for s in &p.sessions {
+            println!(
+                "   - [{}] {} ({})",
+                &s.id[..8.min(s.id.len())],
+                s.title,
+                s.time_ago
+            );
+        }
+    }
+    assert!(!projects.is_empty());
+}

@@ -326,6 +326,20 @@ async fn handle_client(
                                             }
                                         }
                                     }
+                                } else if platform == "claude"
+                                    && let Some(claude_dir) = crate::session::default_claude_projects_dir()
+                                    && let Some(session_path) = crate::session::find_claude_session_path(&claude_dir, &payload.session_id).await
+                                {
+                                    let (t, ws) = crate::session::get_claude_session_details(&session_path, &payload.session_id).await;
+                                    session_title = t;
+                                    workspace_path = ws.clone();
+                                    if !ws.is_empty() {
+                                        *active_workspace.write().await = Some(PathBuf::from(ws));
+                                    }
+                                    messages = crate::session::load_transcript_history(&session_path, 50).await;
+                                    if let Some(tx) = &transcript_switch_tx {
+                                        let _ = tx.send(session_path).await;
+                                    }
                                 }
 
                                 let resp = ServerMessage::SessionSwitched(crate::protocol::SessionSwitchedPayload {

@@ -94,4 +94,40 @@ async fn server_handles_list_projects_and_switch_session() {
         found_session_switched,
         "Server did not reply with SessionSwitched"
     );
+
+    // 3. Send SwitchSession for Claude Code platform
+    let switch_claude_msg = ClientMessage::SwitchSession(SwitchSessionPayload {
+        platform: "claude".to_string(),
+        session_id: "claude_test_session_789".to_string(),
+    });
+    sink.send(Message::Text(
+        serde_json::to_string(&switch_claude_msg).unwrap().into(),
+    ))
+    .await
+    .unwrap();
+
+    let mut found_claude_session_switched = false;
+    let timeout3 = tokio::time::sleep(Duration::from_millis(500));
+    tokio::pin!(timeout3);
+
+    loop {
+        tokio::select! {
+            _ = &mut timeout3 => break,
+            msg = reader.next() => {
+                if let Some(Ok(Message::Text(text))) = msg {
+                    if let Ok(ServerMessage::SessionSwitched(payload)) = serde_json::from_str::<ServerMessage>(&text) {
+                        if payload.platform == "claude" {
+                            assert_eq!(payload.session_id, "claude_test_session_789");
+                            found_claude_session_switched = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        found_claude_session_switched,
+        "Server did not reply with SessionSwitched for Claude"
+    );
 }
