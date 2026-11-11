@@ -519,8 +519,12 @@ async fn test_real_transcript_yields_clean_turn_structure() {
     }
 
     let history = aetheris_daemon::session::load_transcript_history(&log_path, 50).await;
-    println!("Total loaded history items: {}", history.len());
     assert!(!history.is_empty());
+
+    if let Some(last_ast) = history.iter().rev().find(|m| m.sender == "assistant") {
+        assert!(last_ast.running_tasks.is_some());
+        assert!(last_ast.timestamp_epoch.is_some());
+    }
 
     for i in 1..history.len() {
         let prev = &history[i - 1];
@@ -536,4 +540,42 @@ async fn test_real_transcript_yields_clean_turn_structure() {
             "Found consecutive thinking items at index {i}"
         );
     }
+}
+
+#[tokio::test]
+async fn test_antigravity_history_background_tasks_and_timestamp_epoch() {
+    let dir = tempdir().unwrap();
+    let log_path = dir.path().join("transcript.jsonl");
+
+    let sample_lines = r#"
+{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-11T08:27:00Z","content":"Start the daemon in background"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-11T08:27:10Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"./daemon/target/release/aetheris-daemon","IsDaemon":"true","toolSummary":"Start release daemon in background"}}]}
+{"step_index":2,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-11-11T08:27:15Z","content":"Created At: 2026-11-11T15:27:15+07:00\nTool is running as a background task with task id: test-uuid/task-4417\nTask Description: ./daemon/target/release/aetheris-daemon"}
+{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-11T08:27:20Z","content":"Daemon has been started in the background."}
+"#;
+
+    tokio::fs::write(&log_path, sample_lines.trim())
+        .await
+        .unwrap();
+
+    let history = aetheris_daemon::session::load_transcript_history(&log_path, 20).await;
+    let user_msg = history
+        .iter()
+        .find(|m| m.sender == "user")
+        .expect("user msg missing");
+    assert!(user_msg.timestamp_epoch.is_some());
+
+    let assistant_msg = history
+        .iter()
+        .find(|m| m.sender == "assistant")
+        .expect("assistant msg missing");
+    assert!(assistant_msg.timestamp_epoch.is_some());
+    let tasks = assistant_msg
+        .running_tasks
+        .as_ref()
+        .expect("running_tasks missing");
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].task_id, "test-uuid/task-4417");
+    assert_eq!(tasks[0].summary, "Start release daemon in background");
+    assert!(tasks[0].is_running);
 }

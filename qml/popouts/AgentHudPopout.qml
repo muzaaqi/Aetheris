@@ -178,7 +178,9 @@ PanelWindow {
                                 status: "completed",
                                 subagentRole: "",
                                 diff: "",
-                                activitySteps: []
+                                activitySteps: [],
+                                timestampEpoch: Math.floor(Date.now() / 1000),
+                                timestampStr: "just now"
                             });
                         }
                     }
@@ -212,6 +214,15 @@ PanelWindow {
                     chatView.fileMatches = data.payload.matches || [];
                 } else if (data.type === "project_list") {
                     root.projectList = data.payload.projects || [];
+                    if (!root.activeSessionId && root.projectList.length > 0) {
+                        for (let p = 0; p < root.projectList.length; p++) {
+                            const proj = root.projectList[p];
+                            if (proj.sessions && proj.sessions.length > 0) {
+                                root.switchSession(chatView.currentPlatform, proj.sessions[0].id);
+                                break;
+                            }
+                        }
+                    }
                 } else if (data.type === "session_switched") {
                     root.activeSessionId = data.payload.session_id || "";
                     if (data.payload.platform) {
@@ -238,7 +249,9 @@ PanelWindow {
                             filesChangedCount: history[i].files_changed_count || 0,
                             diffAddTotal: history[i].diff_add_total || 0,
                             diffDelTotal: history[i].diff_del_total || 0,
-                            timestampStr: history[i].timestamp_str || ""
+                            timestampStr: history[i].timestamp_str || "",
+                            timestampEpoch: history[i].timestamp_epoch || 0,
+                            runningTasks: history[i].running_tasks || []
                         });
                     }
                     if (chatModel.count === 0) {
@@ -291,7 +304,9 @@ PanelWindow {
             requiresApproval: false,
             status: "completed",
             subagentRole: "",
-            diff: ""
+            diff: "",
+            timestampEpoch: Math.floor(Date.now() / 1000),
+            timestampStr: "just now"
         });
         chatModel.append({
             sender: "assistant",
@@ -303,7 +318,9 @@ PanelWindow {
             requiresApproval: false,
             status: "completed",
             subagentRole: "",
-            diff: ""
+            diff: "",
+            timestampEpoch: Math.floor(Date.now() / 1000),
+            timestampStr: "just now"
         });
 
         const req = {

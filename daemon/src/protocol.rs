@@ -368,6 +368,19 @@ pub struct ActivityStep {
     pub exit_code: Option<i32>,
 }
 
+/// Detailed information about a background task running in an assistant turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BackgroundTaskInfo {
+    /// Unique task identifier (e.g. `"dc323535-36d1-4c0b-b810-31f2270dd272/task-4417"`).
+    pub task_id: String,
+
+    /// Human-readable summary of the task (e.g. `"Start release daemon in background"`).
+    pub summary: String,
+
+    /// Whether the task is currently executing.
+    pub is_running: bool,
+}
+
 /// A historical chat message exchanged during a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ChatHistoryItem {
@@ -424,6 +437,14 @@ pub struct ChatHistoryItem {
     /// Relative or formatted timestamp string (e.g. `"1m ago"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp_str: Option<String>,
+
+    /// Epoch timestamp (in seconds) when the message or turn occurred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp_epoch: Option<i64>,
+
+    /// Background tasks running or executed during this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_tasks: Option<Vec<BackgroundTaskInfo>>,
 }
 
 /// Payload for `session_switched` responses.

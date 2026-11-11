@@ -317,6 +317,12 @@ fn chat_history_item_full_serialization_roundtrip() {
         diff_add_total: Some(42),
         diff_del_total: Some(10),
         timestamp_str: Some("2m ago".to_string()),
+        timestamp_epoch: Some(1731313687),
+        running_tasks: Some(vec![aetheris_daemon::protocol::BackgroundTaskInfo {
+            task_id: "task-1".to_string(),
+            summary: "Start background daemon".to_string(),
+            is_running: true,
+        }]),
     };
 
     let json = serde_json::to_string(&item).unwrap();
@@ -324,6 +330,10 @@ fn chat_history_item_full_serialization_roundtrip() {
     assert!(json.contains(r#""diff_add_total":42"#));
     assert!(json.contains(r#""diff_del_total":10"#));
     assert!(json.contains(r#""timestamp_str":"2m ago""#));
+    assert!(json.contains(r#""timestamp_epoch":1731313687"#));
+    assert!(json.contains(r#""task_id":"task-1""#));
+    assert!(json.contains(r#""summary":"Start background daemon""#));
+    assert!(json.contains(r#""is_running":true"#));
     assert!(json.contains(r#""item_type":"subagent""#));
     assert!(json.contains(r#""tool_call_id":"call_abc123""#));
     assert!(json.contains(r#""tool_name":"invoke_subagent""#));

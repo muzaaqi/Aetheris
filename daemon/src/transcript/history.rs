@@ -6,7 +6,7 @@
 use std::path::Path;
 use tokio::io::AsyncBufReadExt;
 
-use crate::protocol::{ActivityStep, ChatHistoryItem};
+use crate::protocol::{ActivityStep, BackgroundTaskInfo, ChatHistoryItem};
 
 /// Helper to detect an icon identifier based on file extension.
 pub fn detect_file_icon(path: &str) -> &'static str {
@@ -420,6 +420,7 @@ struct TurnAccumulator {
     timestamp_str: Option<String>,
     start_epoch: Option<i64>,
     last_epoch: Option<i64>,
+    last_tool_summary: Option<String>,
 }
 
 impl TurnAccumulator {
@@ -433,6 +434,7 @@ impl TurnAccumulator {
             timestamp_str: None,
             start_epoch,
             last_epoch: start_epoch,
+            last_tool_summary: None,
         }
     }
 
@@ -497,6 +499,8 @@ pub async fn load_transcript_history(
     let mut lines = reader.lines();
     let mut messages = Vec::new();
     let mut turn = TurnAccumulator::new(None);
+    let mut session_background_tasks: std::collections::HashMap<String, BackgroundTaskInfo> =
+        std::collections::HashMap::new();
 
     while let Ok(Some(line)) = lines.next_line().await {
         let trimmed = line.trim();
@@ -537,6 +541,7 @@ pub async fn load_transcript_history(
                             sender: "user".to_string(),
                             text: clean_text.to_string(),
                             item_type: Some("chat".to_string()),
+                            timestamp_epoch: line_epoch,
                             ..Default::default()
                         });
                     }
@@ -557,6 +562,14 @@ pub async fn load_transcript_history(
                 // 2. Process tool calls into aggregated activity steps for this turn
                 if let Some(tool_calls) = val.get("tool_calls").and_then(|tc| tc.as_array()) {
                     for tool_call in tool_calls {
+                        if let Some(args) = tool_call.get("args")
+                            && let Some(summary) = args.get("toolSummary").and_then(|s| s.as_str())
+                        {
+                            let clean_summary = summary.trim_matches('"').trim();
+                            if !clean_summary.is_empty() {
+                                turn.last_tool_summary = Some(clean_summary.to_string());
+                            }
+                        }
                         if let Some(step) = parse_tool_call_to_activity_step(tool_call) {
                             if step.action == "edited" || step.action == "created" {
                                 turn.files.insert(step.target.clone());
@@ -605,6 +618,17 @@ pub async fn load_transcript_history(
                             .unwrap_or_else(|| "just now".to_string())
                     };
 
+                    let active_tasks: Vec<BackgroundTaskInfo> = session_background_tasks
+                        .values()
+                        .filter(|t| t.is_running)
+                        .cloned()
+                        .collect();
+                    let running_opt = if !active_tasks.is_empty() {
+                        Some(active_tasks)
+                    } else {
+                        None
+                    };
+
                     messages.push(ChatHistoryItem {
                         sender: "assistant".to_string(),
                         text: content.to_string(),
@@ -614,6 +638,8 @@ pub async fn load_transcript_history(
                         diff_add_total: add,
                         diff_del_total: del,
                         timestamp_str: Some(rel_time),
+                        timestamp_epoch: turn.last_epoch.or(turn.start_epoch),
+                        running_tasks: running_opt,
                         ..Default::default()
                     });
                     turn.files.clear();
@@ -623,8 +649,137 @@ pub async fn load_transcript_history(
             } else if entry_type == "GENERIC"
                 || source == "SYSTEM"
                 || entry_type == "SYSTEM_MESSAGE"
+                || entry_type == "CHECKPOINT"
             {
                 if let Some(content) = val.get("content").and_then(|c| c.as_str()) {
+                    let is_running_status =
+                        val.get("status").and_then(|s| s.as_str()) == Some("RUNNING");
+
+                    // Check for background task startup (only for real task invocations, not command outputs)
+                    if is_running_status
+                        && !content.contains("Command output:")
+                        && let Some(task_idx) =
+                            content.find("Tool is running as a background task with task id: ")
+                    {
+                        let rest = &content[task_idx + 51..];
+                        let task_id = rest
+                            .split(|c: char| {
+                                c.is_whitespace() || c == '\\' || c == '"' || c == '\''
+                            })
+                            .next()
+                            .unwrap_or("")
+                            .trim();
+                        if !task_id.is_empty() {
+                            let summary = if let Some(ref s) = turn.last_tool_summary {
+                                s.clone()
+                            } else if let Some(desc_idx) = content.find("Task Description: ") {
+                                let desc_rest = &content[desc_idx + 18..];
+                                desc_rest
+                                    .lines()
+                                    .next()
+                                    .unwrap_or("Background task")
+                                    .trim()
+                                    .to_string()
+                            } else {
+                                "Background task".to_string()
+                            };
+                            session_background_tasks.insert(
+                                task_id.to_string(),
+                                BackgroundTaskInfo {
+                                    task_id: task_id.to_string(),
+                                    summary,
+                                    is_running: true,
+                                },
+                            );
+                        }
+                    }
+
+                    // Check for background tasks recorded in compaction checkpoint
+                    if let Some(idx) = content.find("# Running Background Tasks") {
+                        // Checkpoint resets active task list to only those still running
+                        session_background_tasks.clear();
+
+                        let after = &content[idx..];
+                        if let Some(start_brace) = after.find('{') {
+                            let mut depth = 0;
+                            let mut end_brace = None;
+                            for (pos, ch) in after[start_brace..].char_indices() {
+                                if ch == '{' {
+                                    depth += 1;
+                                } else if ch == '}' {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        end_brace = Some(start_brace + pos + 1);
+                                        break;
+                                    }
+                                }
+                            }
+                            if let Some(end) = end_brace {
+                                let json_str = &after[start_brace..end];
+                                if let Ok(task_val) =
+                                    serde_json::from_str::<serde_json::Value>(json_str)
+                                    && let Some(tid) =
+                                        task_val.get("taskId").and_then(|s| s.as_str())
+                                {
+                                    let summary = task_val
+                                        .get("toolSummary")
+                                        .and_then(|s| s.as_str())
+                                        .or_else(|| {
+                                            task_val.get("description").and_then(|s| s.as_str())
+                                        })
+                                        .unwrap_or("Background task")
+                                        .trim_matches('"')
+                                        .trim()
+                                        .to_string();
+                                    session_background_tasks.insert(
+                                        tid.to_string(),
+                                        BackgroundTaskInfo {
+                                            task_id: tid.to_string(),
+                                            summary,
+                                            is_running: true,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+
+                    // Check for task completions or killings
+                    if let Some(finished_idx) = content.find("Task id \"") {
+                        let rest = &content[finished_idx + 9..];
+                        if let Some(quote_end) = rest.find('"') {
+                            let task_id = &rest[..quote_end];
+                            for (tid, task) in session_background_tasks.iter_mut() {
+                                if tid == task_id
+                                    || tid.ends_with(task_id)
+                                    || task_id.ends_with(tid)
+                                {
+                                    task.is_running = false;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(killed_idx) = content.find("Killed task ") {
+                        let rest = &content[killed_idx + 12..];
+                        let task_id = rest.split_whitespace().next().unwrap_or("").trim();
+                        if !task_id.is_empty() {
+                            for (tid, task) in session_background_tasks.iter_mut() {
+                                if tid == task_id
+                                    || tid.ends_with(task_id)
+                                    || task_id.ends_with(tid)
+                                {
+                                    task.is_running = false;
+                                }
+                            }
+                        }
+                    }
+                    if content.contains("All your subagents and background tasks have been stopped")
+                    {
+                        for task in session_background_tasks.values_mut() {
+                            task.is_running = false;
+                        }
+                    }
+
                     if let Some(code_idx) = content.find("Command exited with code ") {
                         let rest = &content[code_idx + 25..];
                         let num_str = rest
@@ -664,6 +819,15 @@ pub async fn load_transcript_history(
                                 .trim();
 
                             if sender.contains("task-") {
+                                for (tid, task) in session_background_tasks.iter_mut() {
+                                    if tid == sender
+                                        || tid.ends_with(sender)
+                                        || sender.ends_with(tid)
+                                    {
+                                        task.is_running = false;
+                                    }
+                                }
+
                                 let step = ActivityStep {
                                     action: "killed".to_string(),
                                     verb: "Task".to_string(),
@@ -707,6 +871,7 @@ pub async fn load_transcript_history(
                             sender: "user".to_string(),
                             text: clean.to_string(),
                             item_type: Some("chat".to_string()),
+                            timestamp_epoch: line_epoch,
                             ..Default::default()
                         });
                     }
@@ -840,6 +1005,17 @@ pub async fn load_transcript_history(
                             .unwrap_or_else(|| "just now".to_string())
                     };
 
+                    let active_tasks: Vec<BackgroundTaskInfo> = session_background_tasks
+                        .values()
+                        .filter(|t| t.is_running)
+                        .cloned()
+                        .collect();
+                    let running_opt = if !active_tasks.is_empty() {
+                        Some(active_tasks)
+                    } else {
+                        None
+                    };
+
                     messages.push(ChatHistoryItem {
                         sender: "assistant".to_string(),
                         text: clean.to_string(),
@@ -849,6 +1025,8 @@ pub async fn load_transcript_history(
                         diff_add_total: add,
                         diff_del_total: del,
                         timestamp_str: Some(rel_time),
+                        timestamp_epoch: turn.last_epoch.or(turn.start_epoch),
+                        running_tasks: running_opt,
                         ..Default::default()
                     });
                     turn.files.clear();
@@ -861,6 +1039,17 @@ pub async fn load_transcript_history(
 
     // Flush any pending trailing turn (if active/running at EOF)
     turn.flush(&mut messages, true);
+
+    let active_tasks: Vec<BackgroundTaskInfo> = session_background_tasks
+        .values()
+        .filter(|t| t.is_running)
+        .cloned()
+        .collect();
+    if !active_tasks.is_empty()
+        && let Some(last_assistant) = messages.iter_mut().rev().find(|m| m.sender == "assistant")
+    {
+        last_assistant.running_tasks = Some(active_tasks);
+    }
 
     if messages.len() > max_messages {
         messages = messages.split_off(messages.len() - max_messages);

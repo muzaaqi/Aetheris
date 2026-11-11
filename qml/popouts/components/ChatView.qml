@@ -53,6 +53,31 @@ Item {
         root.mentionQueryActive = false;
     }
 
+    property int nowSecs: Math.floor(Date.now() / 1000)
+
+    Timer {
+        id: timestampTicker
+        interval: 10000
+        running: true
+        repeat: true
+        onTriggered: {
+            root.nowSecs = Math.floor(Date.now() / 1000);
+        }
+    }
+
+    function formatTimeAgo(epochSecs) {
+        if (!epochSecs || epochSecs <= 0) return "";
+        var diff = root.nowSecs - epochSecs;
+        if (diff < 0) diff = 0;
+        if (diff < 60) return "just now";
+        var mins = Math.floor(diff / 60);
+        if (mins < 60) return mins + "m ago";
+        var hours = Math.floor(mins / 60);
+        if (hours < 24) return hours + "h ago";
+        var days = Math.floor(hours / 24);
+        return days + "d ago";
+    }
+
     function submitPrompt() {
         if (!root.isConnected)
             return;
@@ -195,6 +220,8 @@ Item {
                     property int diffAddTotal: typeof model !== "undefined" && typeof model.diffAddTotal !== "undefined" ? model.diffAddTotal : 0
                     property int diffDelTotal: typeof model !== "undefined" && typeof model.diffDelTotal !== "undefined" ? model.diffDelTotal : 0
                     property string timestampStr: typeof model !== "undefined" && typeof model.timestampStr !== "undefined" ? model.timestampStr : ""
+                    property int timestampEpoch: typeof model !== "undefined" && typeof model.timestampEpoch !== "undefined" ? model.timestampEpoch : 0
+                    property var runningTasks: typeof model !== "undefined" && typeof model.runningTasks !== "undefined" ? model.runningTasks : []
 
                     readonly property bool isActivity: sender === "activity" || itemType === "activity"
                     readonly property bool isThinking: sender === "thinking" || itemType === "thinking"
@@ -286,19 +313,118 @@ Item {
                             Layout.fillWidth: true
                             Layout.topMargin: Tokens.spacing.extraSmall
 
-                            StyledText {
-                                text: delegateRoot.timestampStr ? delegateRoot.timestampStr : "just now"
-                                font: Tokens.font.label.small
-                                color: Colours.palette.m3onSurfaceVariant
+                            // Running background tasks indicator (left)
+                            Item {
+                                id: runningTaskIndicator
+
+                                visible: delegateRoot.runningTasks && delegateRoot.runningTasks.length > 0
+                                implicitWidth: runningTaskRow.implicitWidth
+                                implicitHeight: runningTaskRow.implicitHeight
+
+                                // Floating Popover Card
+                                StyledRect {
+                                    id: taskPopoverCard
+
+                                    visible: runningTaskMouse.containsMouse || runningTaskMouse.pinned
+                                    anchors.bottom: parent.top
+                                    anchors.bottomMargin: Tokens.spacing.small
+                                    anchors.left: parent.left
+                                    width: Math.max(240, popoverCol.implicitWidth + Tokens.padding.medium * 2)
+                                    implicitHeight: popoverCol.implicitHeight + Tokens.padding.medium * 2
+                                    radius: Tokens.rounding.medium
+                                    color: Colours.palette.m3surfaceContainerHigh
+                                    border.width: 1
+                                    border.color: Colours.palette.m3outlineVariant
+                                    z: 100
+
+                                    ColumnLayout {
+                                        id: popoverCol
+
+                                        anchors.fill: parent
+                                        anchors.margins: Tokens.padding.medium
+                                        spacing: Tokens.spacing.small
+
+                                        StyledText {
+                                            text: "Background Tasks"
+                                            font: Tokens.font.label.small
+                                            color: Colours.palette.m3onSurfaceVariant
+                                        }
+
+                                        Repeater {
+                                            model: delegateRoot.runningTasks
+
+                                            delegate: RowLayout {
+                                                id: taskRowDelegate
+
+                                                required property var modelData
+
+                                                spacing: Tokens.spacing.small
+                                                Layout.fillWidth: true
+
+                                                StyledText {
+                                                    text: ">_"
+                                                    font: Tokens.font.body.small
+                                                    color: Colours.palette.m3outline
+                                                }
+
+                                                StyledText {
+                                                    text: taskRowDelegate.modelData.summary ? taskRowDelegate.modelData.summary : taskRowDelegate.modelData.task_id
+                                                    font: Tokens.font.body.small
+                                                    color: Colours.palette.m3onSurface
+                                                    elide: Text.ElideRight
+                                                    Layout.fillWidth: true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    id: runningTaskRow
+
+                                    spacing: Tokens.spacing.extraSmall
+
+                                    StyledText {
+                                        text: {
+                                            const count = delegateRoot.runningTasks ? delegateRoot.runningTasks.length : 0;
+                                            return count + (count === 1 ? " task running" : " tasks running");
+                                        }
+                                        font: Tokens.font.label.small
+                                        color: runningTaskMouse.containsMouse ? Colours.palette.m3onSurface : Colours.palette.m3onSurfaceVariant
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: runningTaskMouse
+
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    property bool pinned: false
+                                    onClicked: {
+                                        pinned = !pinned;
+                                    }
+                                }
                             }
 
                             Item {
                                 Layout.fillWidth: true
                             }
 
+                            // Dynamic relative timestamp (right)
+                            StyledText {
+                                text: {
+                                    if (delegateRoot.timestampEpoch > 0) {
+                                        return root.formatTimeAgo(delegateRoot.timestampEpoch);
+                                    }
+                                    return delegateRoot.timestampStr ? delegateRoot.timestampStr : "just now";
+                                }
+                                font: Tokens.font.label.small
+                                color: Colours.palette.m3onSurfaceVariant
+                            }
+
                             StyledRect {
                                 id: copyBtnRect
-
                                 implicitWidth: 28
                                 implicitHeight: 28
                                 radius: 14
