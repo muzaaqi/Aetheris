@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Caelestia.Config
 import qs.components
+import qs.components.controls
 import qs.services
 
 Item {
@@ -399,6 +400,49 @@ Item {
                 }
             }
 
+            // Back to Bottom Floating Button
+            StyledRect {
+                id: backToBottomButton
+
+                z: 85
+                visible: !messageListView.atYEnd && messageListView.count > 0
+                opacity: visible ? 1.0 : 0.0
+                implicitWidth: 36
+                implicitHeight: 36
+                radius: 18
+                color: bottomBtnMouse.containsMouse ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3surfaceContainerHigh
+                border.color: Colours.palette.m3outlineVariant
+                border.width: 1
+
+                anchors {
+                    horizontalCenter: parent.horizontalCenter
+                    bottom: parent.top
+                    bottomMargin: Tokens.spacing.medium
+                }
+
+                Behavior on opacity {
+                    NumberAnimation { duration: 150 }
+                }
+
+                MaterialIcon {
+                    anchors.centerIn: parent
+                    text: "arrow_downward"
+                    color: Colours.palette.m3onSurface
+                    fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
+                }
+
+                MouseArea {
+                    id: bottomBtnMouse
+
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        messageListView.positionViewAtEnd();
+                    }
+                }
+            }
+
             ColumnLayout {
                 id: inputCardCol
 
@@ -732,49 +776,6 @@ Item {
                         }
                     }
                 }
-            }
-        }
-    }
-
-    // Back to Bottom Floating Button
-    StyledRect {
-        id: backToBottomButton
-
-        z: 85
-        visible: !messageListView.atYEnd && messageListView.count > 0
-        opacity: visible ? 1.0 : 0.0
-        implicitWidth: 36
-        implicitHeight: 36
-        radius: 18
-        color: bottomBtnMouse.containsMouse ? Colours.palette.m3surfaceContainerHighest : Colours.palette.m3surfaceContainerHigh
-        border.color: Colours.palette.m3outlineVariant
-        border.width: 1
-
-        anchors {
-            horizontalCenter: parent.horizontalCenter
-            bottom: inputCard.top
-            bottomMargin: Tokens.spacing.medium
-        }
-
-        Behavior on opacity {
-            NumberAnimation { duration: 150 }
-        }
-
-        MaterialIcon {
-            anchors.centerIn: parent
-            text: "arrow_downward"
-            color: Colours.palette.m3onSurface
-            fontStyle: Tokens.font.icon.builders.small.weight(Font.Normal).build()
-        }
-
-        MouseArea {
-            id: bottomBtnMouse
-
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                messageListView.positionViewAtEnd();
             }
         }
     }
